@@ -1,0 +1,11 @@
+[package]
+name = "mydisk-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Headless scanner/reporter for my_disk (no GUI, safe to run in CI)"
+
+[dependencies]
+mydisk-core = { path = "../core" }
+serde_json = { workspace = true }

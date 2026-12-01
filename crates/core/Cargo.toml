@@ -1,0 +1,14 @@
+[package]
+name = "mydisk-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Engine-agnostic disk scanning and indexing core for my_disk"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+jwalk = { workspace = true }
+rusqlite = { workspace = true }
