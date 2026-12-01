@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 
+use crate::diff::{DiffReport, TopN};
 use crate::models::{EntryKind, ScanStats, ScanStatus, ScanSummary, ScannedEntry};
 
 #[derive(Debug, Error)]
@@ -171,6 +172,103 @@ impl Index {
             .optional()?)
     }
 
+    pub fn previous_scan_id(&self, before: i64) -> Result<Option<i64>, IndexError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM scan WHERE id < ?1 ORDER BY id DESC LIMIT 1",
+                params![before],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?)
+    }
+
+    /// Compares two scans file-by-file in path order (a merge join over two
+    /// cursors), keeping only the `top` largest changes per category so memory
+    /// stays flat for very large trees.
+    pub fn diff(&self, from_scan: i64, to_scan: i64, top: usize) -> Result<DiffReport, IndexError> {
+        let mut left_statement = self.conn.prepare(
+            "SELECT path, size FROM entry WHERE scan_id = ?1 AND kind = 'file' ORDER BY path",
+        )?;
+        let mut right_statement = self.conn.prepare(
+            "SELECT path, size FROM entry WHERE scan_id = ?1 AND kind = 'file' ORDER BY path",
+        )?;
+
+        let mut left_rows = left_statement.query(params![from_scan])?;
+        let mut right_rows = right_statement.query(params![to_scan])?;
+
+        let mut report = DiffReport {
+            from_scan,
+            to_scan,
+            ..DiffReport::default()
+        };
+        let mut added = TopN::new(top);
+        let mut removed = TopN::new(top);
+        let mut grew = TopN::new(top);
+        let mut shrank = TopN::new(top);
+
+        let mut left = next_row(&mut left_rows)?;
+        let mut right = next_row(&mut right_rows)?;
+
+        loop {
+            match (left.take(), right.take()) {
+                (None, None) => break,
+                (Some((left_path, left_size)), Some((right_path, right_size))) => {
+                    if left_path < right_path {
+                        // Present in the old scan only.
+                        report.files_removed += 1;
+                        report.removed_bytes += left_size;
+                        removed.push(left_size, left_path, left_size, 0);
+                        left = next_row(&mut left_rows)?;
+                        right = Some((right_path, right_size));
+                    } else if left_path > right_path {
+                        // Present in the new scan only.
+                        report.files_added += 1;
+                        report.added_bytes += right_size;
+                        added.push(right_size, right_path, 0, right_size);
+                        right = next_row(&mut right_rows)?;
+                        left = Some((left_path, left_size));
+                    } else {
+                        if right_size > left_size {
+                            let delta = right_size - left_size;
+                            report.files_grew += 1;
+                            report.grew_bytes += delta;
+                            grew.push(delta, left_path, left_size, right_size);
+                        } else if right_size < left_size {
+                            let delta = left_size - right_size;
+                            report.files_shrank += 1;
+                            report.shrank_bytes += delta;
+                            shrank.push(delta, left_path, left_size, right_size);
+                        }
+                        left = next_row(&mut left_rows)?;
+                        right = next_row(&mut right_rows)?;
+                    }
+                }
+                (Some((left_path, left_size)), None) => {
+                    report.files_removed += 1;
+                    report.removed_bytes += left_size;
+                    removed.push(left_size, left_path, left_size, 0);
+                    left = next_row(&mut left_rows)?;
+                }
+                (None, Some((right_path, right_size))) => {
+                    report.files_added += 1;
+                    report.added_bytes += right_size;
+                    added.push(right_size, right_path, 0, right_size);
+                    right = next_row(&mut right_rows)?;
+                }
+            }
+        }
+
+        report.net_delta = report.added_bytes as i64 + report.grew_bytes as i64
+            - report.removed_bytes as i64
+            - report.shrank_bytes as i64;
+        report.top_added = added.into_sorted();
+        report.top_removed = removed.into_sorted();
+        report.top_grew = grew.into_sorted();
+        report.top_shrank = shrank.into_sorted();
+        Ok(report)
+    }
+
     pub fn top_files(&self, scan_id: i64, limit: usize) -> Result<Vec<ScannedEntry>, IndexError> {
         self.select_entries(
             "SELECT path, parent, name, kind, size, mtime
@@ -222,6 +320,13 @@ fn map_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScannedEntry> {
         size: row.get::<_, i64>(4)? as u64,
         mtime: row.get(5)?,
     })
+}
+
+fn next_row(rows: &mut rusqlite::Rows<'_>) -> rusqlite::Result<Option<(String, u64)>> {
+    match rows.next()? {
+        Some(row) => Ok(Some((row.get(0)?, row.get::<_, i64>(1)? as u64))),
+        None => Ok(None),
+    }
 }
 
 pub fn now_secs() -> i64 {

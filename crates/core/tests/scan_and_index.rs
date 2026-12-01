@@ -206,3 +206,68 @@ fn symlinks_are_recorded_but_not_followed() {
     assert_eq!(outcome.stats.files, 1, "must not walk through the link");
     assert_eq!(outcome.stats.symlinks, 1);
 }
+
+fn scan_into(index: &mut Index, root: &Path) -> i64 {
+    let scan_id = index.begin_scan(root, "{}").unwrap();
+    let outcome = scan(
+        &ScanOptions::new(root),
+        &Cancel::new(),
+        |batch| index.write_entries(scan_id, batch).unwrap(),
+        |_| {},
+    )
+    .unwrap();
+    index.write_entries(scan_id, &outcome.dirs).unwrap();
+    index
+        .finish_scan(scan_id, ScanStatus::Done, &outcome.stats)
+        .unwrap();
+    scan_id
+}
+
+#[test]
+fn diff_reports_added_grew_and_removed_files() {
+    let tree = TempTree::new("diff");
+    tree.file("a.bin", 100);
+    tree.file("b.bin", 200);
+
+    let mut index = Index::open_in_memory().unwrap();
+    let first = scan_into(&mut index, tree.path());
+
+    tree.file("a.bin", 300);
+    fs::remove_file(tree.path().join("b.bin")).unwrap();
+    tree.file("c.bin", 50);
+
+    let second = scan_into(&mut index, tree.path());
+    let report = index.diff(first, second, 10).unwrap();
+
+    assert_eq!(report.added_bytes, 50);
+    assert_eq!(report.removed_bytes, 200);
+    assert_eq!(report.grew_bytes, 200);
+    assert_eq!(report.shrank_bytes, 0);
+    assert_eq!(report.net_delta, 50);
+
+    assert_eq!(report.top_grew.len(), 1);
+    assert!(report.top_grew[0].path.ends_with("a.bin"));
+    assert_eq!(report.top_grew[0].delta, 200);
+    assert!(report
+        .top_added
+        .iter()
+        .any(|change| change.path.ends_with("c.bin")));
+    assert!(report
+        .top_removed
+        .iter()
+        .any(|change| change.path.ends_with("b.bin")));
+}
+
+#[test]
+fn previous_scan_id_walks_backwards() {
+    let tree = TempTree::new("previous");
+    tree.file("a.bin", 10);
+
+    let mut index = Index::open_in_memory().unwrap();
+    let first = scan_into(&mut index, tree.path());
+    let second = scan_into(&mut index, tree.path());
+
+    assert_eq!(index.latest_scan_id().unwrap(), Some(second));
+    assert_eq!(index.previous_scan_id(second).unwrap(), Some(first));
+    assert_eq!(index.previous_scan_id(first).unwrap(), None);
+}

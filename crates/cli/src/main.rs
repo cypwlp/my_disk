@@ -20,6 +20,7 @@ fn main() -> ExitCode {
         "scan" => cmd_scan(&args[1..]),
         "top" => cmd_top(&args[1..]),
         "dirs" => cmd_dirs(&args[1..]),
+        "diff" => cmd_diff(&args[1..]),
         "summary" => cmd_summary(&args[1..]),
         other => Err(format!("unknown command: {other}")),
     };
@@ -192,6 +193,63 @@ fn cmd_dirs(args: &[String]) -> Result<(), String> {
         .map_err(|err| err.to_string())?;
     print_rows(&format!("scan #{scan_id} — largest directories"), &rows);
     Ok(())
+}
+
+fn cmd_diff(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(args)?;
+    let index = Index::open(&parsed.db()).map_err(|err| err.to_string())?;
+
+    let to = match parsed.flag("to") {
+        Some(value) => value
+            .parse()
+            .map_err(|_| format!("invalid --to value: {value}"))?,
+        None => index
+            .latest_scan_id()
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| "no scans in this database yet".to_string())?,
+    };
+    let from = match parsed.flag("from") {
+        Some(value) => value
+            .parse()
+            .map_err(|_| format!("invalid --from value: {value}"))?,
+        None => index
+            .previous_scan_id(to)
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| "need at least two scans to diff".to_string())?,
+    };
+
+    let report = index
+        .diff(from, to, parsed.limit())
+        .map_err(|err| err.to_string())?;
+
+    println!("scan #{from} -> #{to}");
+    println!("  net      {}", human_signed(report.net_delta));
+    println!("  added    {} files, {}", report.files_added, human(report.added_bytes));
+    println!("  removed  {} files, {}", report.files_removed, human(report.removed_bytes));
+    println!("  grew     {} files, {}", report.files_grew, human(report.grew_bytes));
+    println!("  shrank   {} files, {}", report.files_shrank, human(report.shrank_bytes));
+
+    print_changes("grown the most", &report.top_grew);
+    print_changes("shrunk the most", &report.top_shrank);
+    print_changes("new files", &report.top_added);
+    print_changes("deleted files", &report.top_removed);
+    Ok(())
+}
+
+fn print_changes(title: &str, changes: &[mydisk_core::EntryChange]) {
+    if changes.is_empty() {
+        return;
+    }
+    println!("
+  {title}:");
+    for change in changes {
+        println!("    {:>+12}  {}", change.delta, change.path);
+    }
+}
+
+fn human_signed(bytes: i64) -> String {
+    let sign = if bytes < 0 { "-" } else { "+" };
+    format!("{sign}{}", human(bytes.unsigned_abs()))
 }
 
 fn cmd_summary(args: &[String]) -> Result<(), String> {
