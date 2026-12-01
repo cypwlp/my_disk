@@ -36,6 +36,7 @@ impl EntryKind {
 
 /// One row of a scan. `size` for a directory is the sum of everything below it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScannedEntry {
     pub path: PathBuf,
     pub parent: PathBuf,
@@ -47,6 +48,7 @@ pub struct ScannedEntry {
 
 /// A path the scanner could not read. Never a reason to abort the whole scan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SkippedPath {
     pub path: String,
     pub reason: String,
@@ -70,6 +72,7 @@ impl ScanStats {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScanProgress {
     pub seen: u64,
     pub bytes: u64,
@@ -77,6 +80,7 @@ pub struct ScanProgress {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScanOptions {
     pub root: PathBuf,
     pub follow_links: bool,
@@ -121,6 +125,7 @@ impl ScanStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScanSummary {
     pub id: i64,
     pub root: PathBuf,

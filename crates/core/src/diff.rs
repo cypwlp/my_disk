@@ -9,6 +9,7 @@ use std::collections::BinaryHeap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EntryChange {
     pub path: String,
     pub before: u64,
@@ -28,6 +29,7 @@ impl EntryChange {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DiffReport {
     pub from_scan: i64,
     pub to_scan: i64,

@@ -1,0 +1,291 @@
+:root {
+  color-scheme: dark;
+  --bg: #11151c;
+  --panel: #171d26;
+  --panel-2: #1e2632;
+  --line: #2a3444;
+  --text: #e6ecf5;
+  --muted: #8b95a7;
+  --accent: #4c9bd6;
+  --up: #e0705a;
+  --down: #5aa87a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+  overflow: hidden;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.brand {
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  margin-right: 6px;
+}
+
+header input {
+  flex: 1;
+  min-width: 220px;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+input:focus,
+select:focus {
+  outline: 1px solid var(--accent);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.ghost {
+  background: transparent;
+}
+
+.status {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.status .path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 42%;
+}
+
+.status .message {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 430px;
+}
+
+.browser {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+}
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.crumbs button {
+  padding: 3px 8px;
+  font-size: 12px;
+  background: transparent;
+}
+
+.treemap-wrap {
+  flex: 1;
+  min-height: 160px;
+  position: relative;
+}
+
+.treemap-wrap canvas {
+  display: block;
+  cursor: pointer;
+}
+
+.table {
+  overflow: auto;
+  background: var(--panel);
+}
+
+.browser .table {
+  height: 38%;
+  border-top: 1px solid var(--line);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid rgba(42, 52, 68, 0.55);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.row:hover {
+  background: rgba(76, 155, 214, 0.08);
+}
+
+.row .kind {
+  width: 14px;
+  color: var(--muted);
+}
+
+.row .kind.dir {
+  color: var(--accent);
+}
+
+.row .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row .size {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+  padding: 4px 10px;
+  font-size: 12px;
+  background: transparent;
+}
+
+.tabs button.active {
+  background: var(--panel-2);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.side .table {
+  flex: 1;
+}
+
+.diff {
+  padding: 12px;
+  overflow: auto;
+}
+
+.diff-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.diff-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+
+.diff .up {
+  color: var(--up);
+}
+
+.diff .down {
+  color: var(--down);
+}
+
+.changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.changes li {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--panel-2);
+}
+
+.changes .delta {
+  color: var(--up);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.changes .path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.empty {
+  padding: 16px;
+  color: var(--muted);
+}

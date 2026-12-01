@@ -115,11 +115,16 @@ fn cmd_scan(args: &[String]) -> Result<(), String> {
 
     let db = parsed.db();
     let mut index = Index::open(&db).map_err(|err| err.to_string())?;
-    let options = ScanOptions::new(root);
+    let batch_size = parsed
+        .flag("batch")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(16_384);
+    let options = ScanOptions::new(root).with_batch_size(batch_size);
     let options_json = serde_json::to_string(&options).map_err(|err| err.to_string())?;
     let scan_id = index
         .begin_scan(root, &options_json)
         .map_err(|err| err.to_string())?;
+    index.begin_bulk().map_err(|err| err.to_string())?;
 
     let cancel = Cancel::new();
     let started = Instant::now();
@@ -145,11 +150,17 @@ fn cmd_scan(args: &[String]) -> Result<(), String> {
             }
         },
     )
-    .map_err(|err| err.to_string())?;
+    .map_err(|err| {
+        let _ = index.end_bulk();
+        err.to_string()
+    })?;
 
     index
         .write_entries(scan_id, &outcome.dirs)
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| {
+            let _ = index.end_bulk();
+            err.to_string()
+        })?;
     let status = if outcome.stats.cancelled {
         ScanStatus::Cancelled
     } else {
@@ -158,6 +169,7 @@ fn cmd_scan(args: &[String]) -> Result<(), String> {
     index
         .finish_scan(scan_id, status, &outcome.stats)
         .map_err(|err| err.to_string())?;
+    index.end_bulk().map_err(|err| err.to_string())?;
 
     eprintln!();
     println!(

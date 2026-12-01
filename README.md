@@ -7,8 +7,8 @@
 ```
 crates/core/     掃描器（平行、可取消）、SQLite 索引、快照差異、路徑守門
 crates/cli/      無 GUI 的 scan / top / dirs / diff / summary
-src-tauri/       (下一批) 桌面殼：command → core、進度事件
-web/             (下一批) React + Treemap
+src-tauri/       Tauri 2 桌面殼：command → core、scan://progress 事件
+web/             React 19 + TS：Canvas Treemap + TanStack Virtual 表格 + 差異面板
 ```
 
 ## 用法
@@ -47,9 +47,25 @@ cargo test --workspace      # 9 個測試
 | 樣本 | 結果 |
 | --- | --- |
 | `signal-rmvc-chat`（593 檔） | 45 ms，與 `du -sb` 誤差 **0 bytes** |
-| `my_ccsw`（12,945 檔 / 4.0 GB） | 2.05 s（含 SQLite 寫入） |
+| `my_ccsw`（12,945 檔 / 4.0 GB） | 2.05 s → **0.68–1.02 s**（整趟單一交易後） |
+| `my_ccsw/src-tauri/target`（6,937 檔 / 3.9 GB） | 412 ms（≈16,800 檔/秒） |
+
+## 桌面版
+
+```powershell
+cd web && npm install
+npm run dev            # 只開前端（瀏覽器，無 Tauri API）
+cd .. && cargo run -p mydisk-app   # 開桌面 App（會先建置 web/dist）
+```
+
+前端功能：資料夾輸入 + 掃描／取消、即時進度、Canvas Treemap 下鑽、虛擬化檔案表格、
+最大檔案／最大目錄／兩次掃描差異（Changes）。
 
 ## 已知落差
 
-- 掃描吞吐約 6,300 檔/秒，低於 DESIGN 的 40,000 檔/秒目標；瓶頸在 SQLite 逐列寫入。下一步：加大交易批次、或先寫緊湊二進位再匯入。
+- 掃描吞吐約 17,000–19,000 檔/秒，仍低於 DESIGN 的 40,000 檔/秒目標；單一交易已把
+  WAL commit 成本拿掉，剩餘瓶頸是逐列 INSERT 與每檔一次 `metadata()`。
+  下一步：多列 `INSERT ... VALUES (...),(...)`、目錄跳過 `metadata()`、或兩階段寫入。
 - 尚未提供增量掃描（目前每次都全掃）。
+- Tauri 在 windows-gnu 下連結 `cdylib` 會踩到「export ordinal too large」，因此本專案
+  只建置 binary crate（桌面版不需要 mobile 的 lib）。

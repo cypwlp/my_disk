@@ -21,6 +21,7 @@ pub enum IndexError {
 
 pub struct Index {
     conn: Connection,
+    in_bulk: bool,
 }
 
 impl Index {
@@ -72,7 +73,39 @@ impl Index {
             CREATE INDEX IF NOT EXISTS idx_entry_kind   ON entry(scan_id, kind);
             "#,
         )?;
-        Ok(Self { conn })
+        Ok(Self { conn, in_bulk: false })
+    }
+
+    /// Opens one transaction for the whole scan. Without this each batch costs
+    /// its own WAL commit, which dominates the run time on large trees.
+    /// `synchronous = OFF` trades crash durability for speed: the index is
+    /// derived data and can always be rebuilt by scanning again.
+    pub fn begin_bulk(&mut self) -> Result<(), IndexError> {
+        if self.in_bulk {
+            return Ok(());
+        }
+        self.conn.execute_batch("PRAGMA synchronous = OFF;")?;
+        self.conn.execute_batch("BEGIN IMMEDIATE;")?;
+        self.in_bulk = true;
+        Ok(())
+    }
+
+    pub fn end_bulk(&mut self) -> Result<(), IndexError> {
+        if !self.in_bulk {
+            return Ok(());
+        }
+        self.conn.execute_batch("COMMIT; PRAGMA synchronous = NORMAL;")?;
+        self.in_bulk = false;
+        Ok(())
+    }
+
+    pub fn scans(&self, limit: usize) -> Result<Vec<ScanSummary>, IndexError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, root, status, files, dirs, bytes, skipped, started_at, finished_at
+               FROM scan ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map(params![limit as i64], map_summary)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn begin_scan(&mut self, root: &Path, options_json: &str) -> Result<i64, IndexError> {
@@ -93,24 +126,14 @@ impl Index {
         if entries.is_empty() {
             return Ok(());
         }
-        let tx = self.conn.transaction()?;
-        {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO entry (scan_id, path, parent, name, kind, size, mtime)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            )?;
-            for entry in entries {
-                stmt.execute(params![
-                    scan_id,
-                    entry.path.to_string_lossy(),
-                    entry.parent.to_string_lossy(),
-                    entry.name,
-                    entry.kind.as_str(),
-                    entry.size as i64,
-                    entry.mtime,
-                ])?;
-            }
+
+        if self.in_bulk {
+            insert_rows(&self.conn, scan_id, entries)?;
+            return Ok(());
         }
+
+        let tx = self.conn.transaction()?;
+        insert_rows(&tx, scan_id, entries)?;
         tx.commit()?;
         Ok(())
     }
@@ -145,19 +168,7 @@ impl Index {
                 "SELECT id, root, status, files, dirs, bytes, skipped, started_at, finished_at
                    FROM scan WHERE id = ?1",
                 params![scan_id],
-                |row| {
-                    Ok(ScanSummary {
-                        id: row.get(0)?,
-                        root: PathBuf::from(row.get::<_, String>(1)?),
-                        status: row.get(2)?,
-                        files: row.get::<_, i64>(3)? as u64,
-                        dirs: row.get::<_, i64>(4)? as u64,
-                        bytes: row.get::<_, i64>(5)? as u64,
-                        skipped: row.get::<_, i64>(6)? as u64,
-                        started_at: row.get(7)?,
-                        finished_at: row.get(8)?,
-                    })
-                },
+                map_summary,
             )
             .optional()?;
         Ok(row)
@@ -319,6 +330,43 @@ fn map_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScannedEntry> {
         kind: EntryKind::from_str(&row.get::<_, String>(3)?),
         size: row.get::<_, i64>(4)? as u64,
         mtime: row.get(5)?,
+    })
+}
+
+fn insert_rows(
+    conn: &Connection,
+    scan_id: i64,
+    entries: &[ScannedEntry],
+) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare_cached(
+        "INSERT INTO entry (scan_id, path, parent, name, kind, size, mtime)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    for entry in entries {
+        statement.execute(params![
+            scan_id,
+            entry.path.to_string_lossy(),
+            entry.parent.to_string_lossy(),
+            entry.name,
+            entry.kind.as_str(),
+            entry.size as i64,
+            entry.mtime,
+        ])?;
+    }
+    Ok(())
+}
+
+fn map_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScanSummary> {
+    Ok(ScanSummary {
+        id: row.get(0)?,
+        root: PathBuf::from(row.get::<_, String>(1)?),
+        status: row.get(2)?,
+        files: row.get::<_, i64>(3)? as u64,
+        dirs: row.get::<_, i64>(4)? as u64,
+        bytes: row.get::<_, i64>(5)? as u64,
+        skipped: row.get::<_, i64>(6)? as u64,
+        started_at: row.get(7)?,
+        finished_at: row.get(8)?,
     })
 }
 

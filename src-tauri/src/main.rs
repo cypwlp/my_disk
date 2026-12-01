@@ -1,0 +1,265 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use mydisk_core::{
+    scan, Cancel, DiffReport, Index, ScanOptions, ScanStatus, ScanSummary, ScannedEntry,
+};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+#[derive(Clone, Default)]
+struct AppState {
+    db_path: Arc<Mutex<Option<String>>>,
+    cancel: Arc<Mutex<Option<Cancel>>>,
+    scanning: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProgressEvent {
+    seen: u64,
+    bytes: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DoneEvent {
+    scan_id: i64,
+    files: u64,
+    dirs: u64,
+    bytes: u64,
+    skipped: usize,
+    elapsed_ms: u64,
+    cancelled: bool,
+}
+
+fn open_index(state: &AppState) -> Result<Index, String> {
+    let path = state
+        .db_path
+        .lock()
+        .map_err(|_| "state poisoned".to_string())?
+        .clone()
+        .ok_or_else(|| "no index yet — run a scan first".to_string())?;
+    Index::open(Path::new(&path)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn default_db(app: AppHandle) -> Result<String, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir.join("mydisk.db").to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn open_db(state: State<'_, AppState>, db: String) -> Result<(), String> {
+    Index::open(Path::new(&db)).map_err(|error| error.to_string())?;
+    *state.db_path.lock().map_err(|_| "state poisoned".to_string())? = Some(db);
+    Ok(())
+}
+
+#[tauri::command]
+async fn scan_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    db: String,
+) -> Result<i64, String> {
+    if root.trim().is_empty() {
+        return Err("scan root is required".to_string());
+    }
+    if state.scanning.swap(true, Ordering::SeqCst) {
+        return Err("a scan is already running".to_string());
+    }
+
+    let cancel = Cancel::new();
+    {
+        *state.cancel.lock().map_err(|_| "state poisoned".to_string())? = Some(cancel.clone());
+        *state.db_path.lock().map_err(|_| "state poisoned".to_string())? = Some(db.clone());
+    }
+
+    let scanning = state.scanning.clone();
+    let scanning_task = scanning.clone();
+    let handle = app.clone();
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut index = Index::open(Path::new(&db)).map_err(|error| error.to_string())?;
+        let options = ScanOptions::new(&root);
+        let options_json = serde_json::to_string(&options).map_err(|error| error.to_string())?;
+        let scan_id = index
+            .begin_scan(Path::new(&root), &options_json)
+            .map_err(|error| error.to_string())?;
+
+        // One transaction for the whole scan: per-batch commits dominated the
+        // run time before this.
+        index.begin_bulk().map_err(|error| error.to_string())?;
+
+        let mut write_error: Option<String> = None;
+        let outcome = scan(
+            &options,
+            &cancel,
+            |batch| {
+                if write_error.is_none() {
+                    if let Err(error) = index.write_entries(scan_id, batch) {
+                        write_error = Some(error.to_string());
+                    }
+                }
+            },
+            |progress| {
+                let _ = handle.emit(
+                    "scan://progress",
+                    ProgressEvent {
+                        seen: progress.seen,
+                        bytes: progress.bytes,
+                    },
+                );
+            },
+        );
+
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let _ = index.end_bulk();
+                scanning_task.store(false, Ordering::SeqCst);
+                return Err(error.to_string());
+            }
+        };
+
+        if let Some(message) = write_error {
+            let _ = index.end_bulk();
+            scanning_task.store(false, Ordering::SeqCst);
+            return Err(format!("index write failed: {message}"));
+        }
+
+        index
+            .write_entries(scan_id, &outcome.dirs)
+            .map_err(|error| error.to_string())?;
+        let status = if outcome.stats.cancelled {
+            ScanStatus::Cancelled
+        } else {
+            ScanStatus::Done
+        };
+        index
+            .finish_scan(scan_id, status, &outcome.stats)
+            .map_err(|error| error.to_string())?;
+        index.end_bulk().map_err(|error| error.to_string())?;
+
+        let _ = handle.emit(
+            "scan://done",
+            DoneEvent {
+                scan_id,
+                files: outcome.stats.files,
+                dirs: outcome.stats.dirs,
+                bytes: outcome.stats.bytes,
+                skipped: outcome.stats.skipped.len(),
+                elapsed_ms: outcome.stats.elapsed_ms,
+                cancelled: outcome.stats.cancelled,
+            },
+        );
+
+        scanning_task.store(false, Ordering::SeqCst);
+        Ok(scan_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    scanning.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
+fn scan_cancel(state: State<'_, AppState>) -> bool {
+    match state.cancel.lock() {
+        Ok(cancel) => match cancel.as_ref() {
+            Some(cancel) => {
+                cancel.cancel();
+                true
+            }
+            None => false,
+        },
+        Err(_) => false,
+    }
+}
+
+#[tauri::command]
+fn scans(state: State<'_, AppState>, limit: Option<usize>) -> Result<Vec<ScanSummary>, String> {
+    open_index(state.inner())?
+        .scans(limit.unwrap_or(20))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn summary(state: State<'_, AppState>, scan_id: i64) -> Result<Option<ScanSummary>, String> {
+    open_index(state.inner())?
+        .summary(scan_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn top_files(
+    state: State<'_, AppState>,
+    scan_id: i64,
+    limit: usize,
+) -> Result<Vec<ScannedEntry>, String> {
+    open_index(state.inner())?
+        .top_files(scan_id, limit)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn largest_dirs(
+    state: State<'_, AppState>,
+    scan_id: i64,
+    limit: usize,
+) -> Result<Vec<ScannedEntry>, String> {
+    open_index(state.inner())?
+        .largest_dirs(scan_id, limit)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn children(
+    state: State<'_, AppState>,
+    scan_id: i64,
+    parent: String,
+) -> Result<Vec<ScannedEntry>, String> {
+    open_index(state.inner())?
+        .children(scan_id, Path::new(&parent))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn diff(
+    state: State<'_, AppState>,
+    from: i64,
+    to: i64,
+    limit: Option<usize>,
+) -> Result<DiffReport, String> {
+    open_index(state.inner())?
+        .diff(from, to, limit.unwrap_or(20))
+        .map_err(|error| error.to_string())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tauri::Builder::default()
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            default_db,
+            open_db,
+            scan_start,
+            scan_cancel,
+            scans,
+            summary,
+            top_files,
+            largest_dirs,
+            children,
+            diff
+        ])
+        .run(tauri::generate_context!())?;
+    Ok(())
+}
