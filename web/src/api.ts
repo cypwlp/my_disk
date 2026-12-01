@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  CleanReport,
   DiffReport,
+  Finding,
   ScanDone,
   ScanProgress,
   ScanSummary,
@@ -22,6 +24,14 @@ export const api = {
     invoke<ScannedEntry[]>("children", { scanId, parent }),
   diff: (from: number, to: number, limit = 30) =>
     invoke<DiffReport>("diff", { from, to, limit }),
+  findings: (scanId: number) => invoke<Finding[]>("findings", { scanId }),
+  cleanApply: (args: {
+    scanId: number;
+    ruleId: string;
+    root: string;
+    minAgeDays: number;
+    limit: number;
+  }) => invoke<CleanReport>("clean_apply", args),
 };
 
 export const events = {

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { api, events } from "./api";
 import { FileTable } from "./FileTable";
 import { Treemap, formatBytes } from "./Treemap";
-import type { DiffReport, ScanProgress, ScanSummary, ScannedEntry } from "./types";
+import type { DiffReport, Finding, ScanProgress, ScanSummary, ScannedEntry } from "./types";
 
-type Panel = "largest" | "dirs" | "changes";
+type Panel = "largest" | "dirs" | "changes" | "clean";
 
 export default function App() {
   const [db, setDb] = useState("");
@@ -17,6 +17,7 @@ export default function App() {
   const [panel, setPanel] = useState<Panel>("largest");
   const [panelEntries, setPanelEntries] = useState<ScannedEntry[]>([]);
   const [diff, setDiff] = useState<DiffReport | null>(null);
+  const [findings, setFindings] = useState<Finding[]>([]);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState("");
@@ -69,6 +70,8 @@ export default function App() {
       void api.topFiles(scanId).then(setPanelEntries);
     } else if (panel === "dirs") {
       void api.largestDirs(scanId).then(setPanelEntries);
+    } else if (panel === "clean") {
+      void api.findings(scanId).then(setFindings).catch(() => setFindings([]));
     } else {
       const previous = scans.find((scan) => scan.id < scanId);
       if (!previous) {
@@ -96,6 +99,34 @@ export default function App() {
     }
     return items;
   }, [path]);
+
+  const clean = async (finding: Finding) => {
+    if (scanId === null) return;
+    const confirmed = window.confirm(
+      `Move ${finding.files} files (${formatBytes(finding.bytes)}) to the trash?
+
+${finding.root}`,
+    );
+    if (!confirmed) return;
+
+    try {
+      const report = await api.cleanApply({
+        scanId,
+        ruleId: finding.ruleId,
+        root: finding.root,
+        minAgeDays: finding.minAgeDays,
+        limit: 500,
+      });
+      const skipped = report.skipped.length > 0 ? `, ${report.skipped.length} skipped` : "";
+      setMessage(
+        `moved ${report.deletedFiles} files (${formatBytes(report.deletedBytes)}) to trash${skipped}`,
+      );
+      setFindings(await api.findings(scanId));
+      if (path) setEntries(await api.children(scanId, path));
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
 
   const startScan = async () => {
     if (!root.trim() || scanning) return;
@@ -207,9 +238,40 @@ export default function App() {
             >
               Changes
             </button>
+            <button
+              className={panel === "clean" ? "active" : ""}
+              onClick={() => setPanel("clean")}
+            >
+              Clean up
+            </button>
           </div>
 
-          {panel === "changes" ? (
+          {panel === "clean" ? (
+            <div className="clean">
+              {findings.length === 0 ? (
+                <div className="empty">No cleanup candidates in this scan.</div>
+              ) : (
+                <ul className="findings">
+                  {findings.map((finding) => (
+                    <li key={`${finding.ruleId}-${finding.root}`}>
+                      <div className="finding-head">
+                        <span className={`risk ${finding.risk}`}>{finding.risk}</span>
+                        <strong>{formatBytes(finding.bytes)}</strong>
+                        <span className="muted">{finding.files} files</span>
+                      </div>
+                      <div className="finding-path" title={finding.root}>
+                        {finding.root}
+                      </div>
+                      <div className="finding-foot">
+                        <span className="muted">{finding.ruleName}</span>
+                        <button onClick={() => void clean(finding)}>Move to trash</button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : panel === "changes" ? (
             diff ? (
               <div className="diff">
                 <div className="diff-head">

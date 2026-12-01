@@ -60,3 +60,24 @@ export interface DiffReport {
   topGrew: EntryChange[];
   topShrank: EntryChange[];
 }
+
+export type Risk = "low" | "medium" | "high";
+
+export interface Finding {
+  ruleId: string;
+  ruleName: string;
+  category: string;
+  risk: Risk;
+  root: string;
+  bytes: number;
+  files: number;
+  minAgeDays: number;
+  enabledByDefault: boolean;
+}
+
+export interface CleanReport {
+  dryRun: boolean;
+  deletedFiles: number;
+  deletedBytes: number;
+  skipped: Array<{ path: string; reason: string }>;
+}

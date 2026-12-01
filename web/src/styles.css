@@ -289,3 +289,82 @@ main {
   padding: 16px;
   color: var(--muted);
 }
+
+.clean {
+  overflow: auto;
+  padding: 10px;
+}
+
+.findings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.findings li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.finding-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.finding-path {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.finding-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.finding-foot button {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.risk {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.risk.low {
+  color: #5aa87a;
+  border-color: #2f5a44;
+}
+
+.risk.medium {
+  color: #d6a44c;
+  border-color: #5a4a2f;
+}
+
+.risk.high {
+  color: #e0705a;
+  border-color: #5a332f;
+}
+
+.muted {
+  color: var(--muted);
+}

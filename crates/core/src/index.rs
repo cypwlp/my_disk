@@ -68,6 +68,17 @@ impl Index {
                 mtime   INTEGER
             );
 
+            CREATE TABLE IF NOT EXISTS audit (
+                id      INTEGER PRIMARY KEY,
+                ts      INTEGER NOT NULL,
+                action  TEXT    NOT NULL,
+                target  TEXT    NOT NULL,
+                bytes   INTEGER,
+                dry_run INTEGER NOT NULL,
+                result  TEXT    NOT NULL,
+                detail  TEXT
+            );
+
             CREATE INDEX IF NOT EXISTS idx_entry_parent ON entry(scan_id, parent);
             CREATE INDEX IF NOT EXISTS idx_entry_size   ON entry(scan_id, size DESC);
             CREATE INDEX IF NOT EXISTS idx_entry_kind   ON entry(scan_id, kind);
@@ -300,6 +311,80 @@ impl Index {
         )
     }
 
+    pub fn aggregate_prefix(
+        &self,
+        scan_id: i64,
+        prefix: &Path,
+        min_age_days: u32,
+    ) -> Result<(u64, u64), IndexError> {
+        let cutoff = now_secs() - i64::from(min_age_days) * 86_400;
+        let sql = format!(
+            "SELECT COALESCE(SUM(size), 0), COUNT(*) FROM entry
+              WHERE scan_id = ?1 AND kind = 'file'
+                AND {PATH_NORMALIZED} LIKE ?2 ESCAPE '!'
+                AND (mtime IS NULL OR mtime <= ?3)"
+        );
+        self.conn
+            .query_row(&sql, params![scan_id, prefix_pattern(prefix), cutoff], |row| {
+                Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64))
+            })
+            .map_err(IndexError::from)
+    }
+
+    pub fn files_under(
+        &self,
+        scan_id: i64,
+        prefix: &Path,
+        min_age_days: u32,
+        limit: usize,
+    ) -> Result<Vec<ScannedEntry>, IndexError> {
+        let cutoff = now_secs() - i64::from(min_age_days) * 86_400;
+        let sql = format!(
+            "SELECT path, parent, name, kind, size, mtime FROM entry
+              WHERE scan_id = ?1 AND kind = 'file'
+                AND {PATH_NORMALIZED} LIKE ?2 ESCAPE '!'
+                AND (mtime IS NULL OR mtime <= ?3)
+              ORDER BY size DESC, path ASC LIMIT ?4"
+        );
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement.query_map(
+            params![scan_id, prefix_pattern(prefix), cutoff, limit as i64],
+            map_entry,
+        )?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn write_audit(
+        &mut self,
+        action: &str,
+        target: &str,
+        bytes: u64,
+        dry_run: bool,
+        result: &str,
+        detail: &str,
+    ) -> Result<(), IndexError> {
+        self.conn.execute(
+            "INSERT INTO audit (ts, action, target, bytes, dry_run, result, detail)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                now_secs(),
+                action,
+                target,
+                bytes as i64,
+                if dry_run { 1 } else { 0 },
+                result,
+                detail
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn audit_count(&self) -> Result<u64, IndexError> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM audit", [], |row| {
+            row.get::<_, i64>(0)
+        })? as u64)
+    }
+
     pub fn children(&self, scan_id: i64, parent: &Path) -> Result<Vec<ScannedEntry>, IndexError> {
         let mut stmt = self.conn.prepare(
             "SELECT path, parent, name, kind, size, mtime
@@ -331,6 +416,18 @@ fn map_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScannedEntry> {
         size: row.get::<_, i64>(4)? as u64,
         mtime: row.get(5)?,
     })
+}
+
+const PATH_NORMALIZED: &str = r"replace(path, '\', '/')";
+
+fn prefix_pattern(prefix: &Path) -> String {
+    // Scans may have been started with `C:/x` while a rule expands to `C:\x`,
+    // so both sides are normalised to forward slashes before comparing.
+    let mut value = prefix.to_string_lossy().replace('\\', "/");
+    if !value.ends_with('/') {
+        value.push('/');
+    }
+    format!("{}%", crate::rules::escape_like(&value))
 }
 
 fn insert_rows(

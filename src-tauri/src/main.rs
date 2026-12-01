@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use mydisk_core::{
-    scan, Cancel, DiffReport, Index, ScanOptions, ScanStatus, ScanSummary, ScannedEntry,
+    scan, Cancel, CleanItem, CleanReport, DiffReport, Finding, Index, ScanOptions, ScanStatus,
+    ScanSummary, ScannedEntry,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -234,6 +235,68 @@ fn children(
 }
 
 #[tauri::command]
+fn findings(state: State<'_, AppState>, scan_id: i64) -> Result<Vec<Finding>, String> {
+    let index = open_index(state.inner())?;
+    mydisk_core::findings(&index, scan_id).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn clean_preview(
+    state: State<'_, AppState>,
+    scan_id: i64,
+    root: String,
+    min_age_days: u32,
+    limit: usize,
+) -> Result<Vec<CleanItem>, String> {
+    let index = open_index(state.inner())?;
+    mydisk_core::plan(&index, scan_id, Path::new(&root), min_age_days, limit)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn clean_apply(
+    state: State<'_, AppState>,
+    scan_id: i64,
+    rule_id: String,
+    root: String,
+    min_age_days: u32,
+    limit: usize,
+) -> Result<CleanReport, String> {
+    let rule = mydisk_core::rule_by_id(&rule_id)
+        .ok_or_else(|| format!("unknown rule: {rule_id}"))?;
+
+    // The frontend may only clean a root the rule itself declared; otherwise a
+    // compromised or buggy UI could point a low-risk rule at any directory.
+    let target = Path::new(&root);
+    let allowed = mydisk_core::rule_roots(rule);
+    if !allowed.iter().any(|candidate| candidate == target) {
+        return Err("root is not one of this rule's roots".to_string());
+    }
+
+    let mut index = open_index(state.inner())?;
+    let items = mydisk_core::plan(&index, scan_id, target, min_age_days, limit)
+        .map_err(|error| error.to_string())?;
+    let report = mydisk_core::apply(target, &items, false, mydisk_core::trash_delete);
+
+    index
+        .write_audit(
+            "clean.apply",
+            &root,
+            report.deleted_bytes,
+            false,
+            if report.skipped.is_empty() { "ok" } else { "partial" },
+            &format!(
+                "{} files, {} skipped",
+                report.deleted_files,
+                report.skipped.len()
+            ),
+        )
+        .map_err(|error| error.to_string())?;
+
+    Ok(report)
+}
+
+#[tauri::command]
 fn diff(
     state: State<'_, AppState>,
     from: i64,
@@ -258,7 +321,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             top_files,
             largest_dirs,
             children,
-            diff
+            diff,
+            findings,
+            clean_preview,
+            clean_apply
         ])
         .run(tauri::generate_context!())?;
     Ok(())

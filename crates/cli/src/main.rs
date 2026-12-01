@@ -21,6 +21,7 @@ fn main() -> ExitCode {
         "top" => cmd_top(&args[1..]),
         "dirs" => cmd_dirs(&args[1..]),
         "diff" => cmd_diff(&args[1..]),
+        "clean" => cmd_clean(&args[1..]),
         "summary" => cmd_summary(&args[1..]),
         other => Err(format!("unknown command: {other}")),
     };
@@ -204,6 +205,78 @@ fn cmd_dirs(args: &[String]) -> Result<(), String> {
         .largest_dirs(scan_id, parsed.limit())
         .map_err(|err| err.to_string())?;
     print_rows(&format!("scan #{scan_id} — largest directories"), &rows);
+    Ok(())
+}
+
+fn cmd_clean(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(args)?;
+    let mut index = Index::open(&parsed.db()).map_err(|err| err.to_string())?;
+    let scan_id = parsed.scan_id(&index)?;
+
+    if let Some(rule_id) = parsed.flag("rule") {
+        let rule = mydisk_core::rule_by_id(rule_id)
+            .ok_or_else(|| format!("unknown rule: {rule_id}"))?;
+        let roots = mydisk_core::rule_roots(rule);
+        if roots.is_empty() {
+            return Err(format!("rule {rule_id} has no existing roots on this machine"));
+        }
+
+        let apply = parsed.flag("apply").is_some();
+        let limit = parsed.limit().max(1);
+        let mut total_files = 0u64;
+        let mut total_bytes = 0u64;
+        let mut skipped = 0usize;
+
+        for root in roots {
+            let items = mydisk_core::plan(&index, scan_id, &root, rule.min_age_days, limit)
+                .map_err(|err| err.to_string())?;
+            let report = mydisk_core::apply(&root, &items, !apply, mydisk_core::trash_delete);
+
+            index
+                .write_audit(
+                    if apply { "clean.apply" } else { "clean.dry-run" },
+                    &root.to_string_lossy(),
+                    report.deleted_bytes,
+                    !apply,
+                    "ok",
+                    &format!("{} files", report.deleted_files),
+                )
+                .map_err(|err| err.to_string())?;
+
+            total_files += report.deleted_files;
+            total_bytes += report.deleted_bytes;
+            skipped += report.skipped.len();
+        }
+
+        println!(
+            "{} · {} files · {} · {} skipped",
+            if apply { "moved to trash" } else { "dry-run" },
+            total_files,
+            human(total_bytes),
+            skipped
+        );
+        return Ok(());
+    }
+
+    let findings = mydisk_core::findings(&index, scan_id).map_err(|err| err.to_string())?;
+    if findings.is_empty() {
+        println!("No cleanup findings in scan #{scan_id}.");
+        return Ok(());
+    }
+
+    println!("scan #{scan_id} — cleanup candidates");
+    for finding in &findings {
+        println!(
+            "  {:<10} {:>10} {:>7} files  {:<22} {}",
+            finding.risk.as_str(),
+            human(finding.bytes),
+            finding.files,
+            finding.rule_id,
+            finding.root.display()
+        );
+    }
+    println!("
+  apply one rule with: mydisk clean --rule <id> --apply");
     Ok(())
 }
 
