@@ -81,3 +81,11 @@ export interface CleanReport {
   deletedBytes: number;
   skipped: Array<{ path: string; reason: string }>;
 }
+
+export interface Diagnostics {
+  db: string | null;
+  rulesPath: string | null;
+  rulesFileExists: boolean;
+  totalRules: number;
+  customRules: number;
+}

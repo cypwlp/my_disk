@@ -151,6 +151,10 @@ fn index_roundtrip_answers_the_questions_the_ui_needs() {
     assert!(names.contains(&"sub"));
     assert!(names.contains(&"a.bin"));
     assert!(names.contains(&"empty"));
+    assert!(
+        !children.iter().any(|entry| entry.path == tree.path()),
+        "the scan root must not be listed as its own child"
+    );
 }
 
 #[test]

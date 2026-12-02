@@ -400,8 +400,10 @@ impl Index {
 
     pub fn children(&self, scan_id: i64, parent: &Path) -> Result<Vec<ScannedEntry>, IndexError> {
         let mut stmt = self.conn.prepare(
+            // The scan root is stored with itself as parent; exclude it so the
+            // UI does not list the whole tree as its own child.
             "SELECT path, parent, name, kind, size, mtime
-               FROM entry WHERE scan_id = ?1 AND parent = ?2
+               FROM entry WHERE scan_id = ?1 AND parent = ?2 AND path <> ?2
               ORDER BY size DESC, name ASC",
         )?;
         let rows = stmt.query_map(params![scan_id, parent.to_string_lossy()], map_entry)?;

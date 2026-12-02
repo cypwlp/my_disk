@@ -14,7 +14,6 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[derive(Clone, Default)]
 struct AppState {
     db_path: Arc<Mutex<Option<String>>>,
-    rules_path: Arc<Mutex<Option<String>>>,
     cancel: Arc<Mutex<Option<Cancel>>>,
     scanning: Arc<AtomicBool>,
 }
@@ -38,17 +37,15 @@ struct DoneEvent {
     cancelled: bool,
 }
 
-fn load_rules(state: &AppState) -> Result<Vec<mydisk_core::RuleSpec>, String> {
-    let path = state
-        .rules_path
-        .lock()
-        .map_err(|_| "state poisoned".to_string())?
-        .clone();
+/// Custom rules live next to the index file (the app data directory by default).
+fn rules_path(state: &AppState) -> Option<std::path::PathBuf> {
+    let db = state.db_path.lock().ok().and_then(|slot| slot.clone())?;
+    Path::new(&db).parent().map(|directory| directory.join("rules.json"))
+}
 
-    let custom = match path {
-        Some(path) if !path.is_empty() && Path::new(&path).exists() => {
-            mydisk_core::load_custom_rules(Path::new(&path))?
-        }
+fn load_rules(state: &AppState) -> Result<Vec<mydisk_core::RuleSpec>, String> {
+    let custom = match rules_path(state) {
+        Some(path) if path.exists() => mydisk_core::load_custom_rules(&path)?,
         _ => Vec::new(),
     };
 
@@ -252,6 +249,33 @@ fn children(
         .map_err(|error| error.to_string())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Diagnostics {
+    db: Option<String>,
+    rules_path: Option<String>,
+    rules_file_exists: bool,
+    total_rules: usize,
+    custom_rules: usize,
+}
+
+#[tauri::command]
+fn diagnostics(state: State<'_, AppState>) -> Diagnostics {
+    let db = state.db_path.lock().ok().and_then(|slot| slot.clone());
+    let rules = rules_path(state.inner());
+    let exists = rules.as_deref().map(Path::exists).unwrap_or(false);
+    let rules_path = rules.map(|path| path.to_string_lossy().into_owned());
+    let total = load_rules(state.inner()).map(|rules| rules.len()).unwrap_or(0);
+
+    Diagnostics {
+        db,
+        rules_path,
+        rules_file_exists: exists,
+        total_rules: total,
+        custom_rules: total.saturating_sub(mydisk_core::builtin_rules().len()),
+    }
+}
+
 #[tauri::command]
 fn findings(state: State<'_, AppState>, scan_id: i64) -> Result<Vec<Finding>, String> {
     let index = open_index(state.inner())?;
@@ -354,6 +378,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             largest_dirs,
             children,
             diff,
+            diagnostics,
             findings,
             clean_preview,
             clean_apply

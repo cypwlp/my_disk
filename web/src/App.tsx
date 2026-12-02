@@ -2,7 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { api, events } from "./api";
 import { FileTable } from "./FileTable";
 import { Treemap, formatBytes } from "./Treemap";
-import type { DiffReport, Finding, ScanProgress, ScanSummary, ScannedEntry } from "./types";
+import type {
+  Diagnostics,
+  DiffReport,
+  Finding,
+  ScanProgress,
+  ScanSummary,
+  ScannedEntry,
+} from "./types";
 
 type Panel = "largest" | "dirs" | "changes" | "clean";
 
@@ -19,6 +26,7 @@ export default function App() {
   const [diff, setDiff] = useState<DiffReport | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [permanent, setPermanent] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState("");
@@ -29,6 +37,7 @@ export default function App() {
         const defaultPath = await api.defaultDb();
         setDb(defaultPath);
         await api.openDb(defaultPath);
+        setDiagnostics(await api.diagnostics());
         const list = await api.scans(20);
         setScans(list);
         if (list.length > 0) {
@@ -72,7 +81,13 @@ export default function App() {
     } else if (panel === "dirs") {
       void api.largestDirs(scanId).then(setPanelEntries);
     } else if (panel === "clean") {
-      void api.findings(scanId).then(setFindings).catch(() => setFindings([]));
+      void api
+        .findings(scanId)
+        .then(setFindings)
+        .catch((error) => {
+          setFindings([]);
+          setMessage(`findings: ${String(error)}`);
+        });
     } else {
       const previous = scans.find((scan) => scan.id < scanId);
       if (!previous) {
@@ -266,7 +281,14 @@ ${finding.root}`,
                 />
                 Permanently delete (skips the trash, cannot be undone)
               </label>
-              <div className="hint">Custom rules: rules.json in the app data folder.</div>
+              <div className="hint">
+                Custom rules: {diagnostics?.rulesPath ?? "rules.json in the app data folder"}
+                {diagnostics
+                  ? ` (${diagnostics.customRules} custom / ${diagnostics.totalRules} total${
+                      diagnostics.rulesFileExists ? "" : ", file missing"
+                    })`
+                  : ""}
+              </div>
               {findings.length === 0 ? (
                 <div className="empty">No cleanup candidates in this scan.</div>
               ) : (

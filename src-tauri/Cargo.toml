@@ -9,6 +9,12 @@ description = "my_disk desktop shell (Tauri 2)"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+# `tauri build` sets this implicitly; a manual `cargo build --release` that omits
+# it produces a binary that still loads `build.devUrl` (a blank "cannot connect"
+# webview) instead of the embedded assets.
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 mydisk-core = { path = "../crates/core" }
 serde = { workspace = true }

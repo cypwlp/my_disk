@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   CleanReport,
   DiffReport,
+  Diagnostics,
   Finding,
   ScanDone,
   ScanProgress,
@@ -25,6 +26,7 @@ export const api = {
   diff: (from: number, to: number, limit = 30) =>
     invoke<DiffReport>("diff", { from, to, limit }),
   findings: (scanId: number) => invoke<Finding[]>("findings", { scanId }),
+  diagnostics: () => invoke<Diagnostics>("diagnostics"),
   cleanApply: (args: {
     scanId: number;
     ruleId: string;
