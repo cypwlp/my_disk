@@ -3,6 +3,7 @@ name: release
 on:
   push:
     tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -24,11 +25,11 @@ jobs:
             label: linux-x64
             bundles: appimage,deb
             target: ""
-          - os: macos-13
+          - os: macos-15-intel
             label: macos-x64
             bundles: dmg
             target: x86_64-apple-darwin
-          - os: macos-latest
+          - os: macos-15
             label: macos-arm64
             bundles: dmg
             target: aarch64-apple-darwin
