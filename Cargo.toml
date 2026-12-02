@@ -17,8 +17,11 @@ jwalk = "0.8"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
-codegen-units = 1
-lto = true
+# Fat LTO + codegen-units=1 makes rustc die with STATUS_STACK_BUFFER_OVERRUN
+# while compiling the `windows` crate for the GNU target. Thin LTO keeps most of
+# the size win and builds reliably; the MSVC CI builds are unaffected.
+codegen-units = 16
+lto = "thin"
 opt-level = "s"
 strip = true
 panic = "abort"

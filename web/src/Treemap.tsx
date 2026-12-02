@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { hierarchy, treemap, treemapSquarify } from "d3-hierarchy";
 import type { ScannedEntry } from "./types";
 
@@ -13,121 +13,209 @@ interface Cell {
   x1: number;
   y1: number;
   path: string;
+  name: string;
+  size: number;
+  color: string;
 }
 
-const PALETTE = ["#2f6f8f", "#3c7a5a", "#8a5a3c", "#6b4f8a", "#8a3c5a", "#3c5f8a"];
+interface Layout {
+  width: number;
+  height: number;
+  cells: Cell[];
+}
 
-function colorFor(path: string): string {
-  let hash = 0;
-  for (let index = 0; index < path.length; index += 1) {
-    hash = (hash * 31 + path.charCodeAt(index)) >>> 0;
-  }
-  return PALETTE[hash % PALETTE.length];
+/** A curated palette reads as designed; lightness scales with size so the
+ * biggest blocks stand out without turning the map into a rainbow. */
+const PALETTE = [
+  "#3b82f6",
+  "#14b8a6",
+  "#8b5cf6",
+  "#f59e0b",
+  "#ec4899",
+  "#22c55e",
+  "#06b6d4",
+  "#f97316",
+];
+
+function colorFor(index: number, size: number, max: number): string {
+  const hex = PALETTE[index % PALETTE.length];
+  const weight = max > 0 ? Math.min(1, Math.log10(size + 10) / Math.log10(max + 10)) : 1;
+  const shade = 0.55 + weight * 0.45;
+  const value = Number.parseInt(hex.slice(1), 16);
+  const r = Math.round(((value >> 16) & 0xff) * shade);
+  const g = Math.round(((value >> 8) & 0xff) * shade);
+  const b = Math.round((value & 0xff) * shade);
+  return `rgb(${r} ${g} ${b})`;
 }
 
 export function Treemap({ items, onOpen }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const cells = useRef<Cell[]>([]);
+  const layoutRef = useRef<Layout>({ width: 0, height: 0, cells: [] });
+  const hoverRef = useRef(-1);
+  const [tooltip, setTooltip] = useState<{ x: number; y: number; cell: Cell } | null>(null);
 
-  useEffect(() => {
+  function draw(hovered: number) {
     const canvas = canvasRef.current;
-    const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
+    const layout = layoutRef.current;
+    if (!canvas || layout.width === 0) return;
 
-    const draw = () => {
-      const width = wrap.clientWidth;
-      const height = wrap.clientHeight;
-      if (width === 0 || height === 0) return;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(layout.width * ratio);
+    canvas.height = Math.floor(layout.height * ratio);
+    canvas.style.width = `${layout.width}px`;
+    canvas.style.height = `${layout.height}px`;
 
-      const ratio = window.devicePixelRatio || 1;
-      canvas.width = Math.floor(width * ratio);
-      canvas.height = Math.floor(height * ratio);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, layout.width, layout.height);
 
-      const context = canvas.getContext("2d");
-      if (!context) return;
-      context.setTransform(ratio, 0, 0, ratio, 0, 0);
-      context.clearRect(0, 0, width, height);
+    if (layout.cells.length === 0) {
+      return;
+    }
 
-      if (items.length === 0) {
-        context.fillStyle = "#8b95a7";
-        context.font = "14px system-ui";
-        context.fillText("No entries at this level", 16, 28);
-        cells.current = [];
-        return;
+    layout.cells.forEach((cell, index) => {
+      const width = cell.x1 - cell.x0;
+      const height = cell.y1 - cell.y0;
+      const isHovered = index === hovered;
+
+      context.beginPath();
+      context.roundRect(cell.x0, cell.y0, width, height, 5);
+      context.fillStyle = cell.color;
+      context.fill();
+
+      if (isHovered) {
+        context.strokeStyle = "rgba(255,255,255,0.85)";
+        context.lineWidth = 1.5;
+        context.stroke();
       }
 
-      const data = {
-        name: "",
-        path: "",
-        value: 0,
-        children: items.map((item) => ({
-          name: item.name,
-          path: item.path,
-          value: Math.max(item.size, 1),
-        })),
-      };
+      if (width > 74 && height > 26) {
+        context.save();
+        context.beginPath();
+        context.roundRect(cell.x0, cell.y0, width, height, 5);
+        context.clip();
 
-      const root = hierarchy<any>(data)
-        .sum((node: any) => node.value ?? 0)
-        .sort((left: any, right: any) => (right.value ?? 0) - (left.value ?? 0));
+        const label =
+          cell.name.length > Math.floor(width / 7) ? `${cell.name.slice(0, Math.max(4, Math.floor(width / 7) - 1))}…` : cell.name;
+        context.fillStyle = "rgba(255,255,255,0.95)";
+        context.font = "600 11.5px system-ui, sans-serif";
+        context.fillText(label, cell.x0 + 7, cell.y0 + 17);
 
-      treemap<any>().size([width, height]).paddingInner(1).tile(treemapSquarify)(root);
-
-      cells.current = [];
-      for (const leaf of root.leaves() as any[]) {
-        const boxWidth = leaf.x1 - leaf.x0;
-        const boxHeight = leaf.y1 - leaf.y0;
-        if (boxWidth < 1 || boxHeight < 1) continue;
-
-        context.fillStyle = colorFor(leaf.data.path);
-        context.fillRect(leaf.x0, leaf.y0, boxWidth, boxHeight);
-
-        if (boxWidth > 78 && boxHeight > 22) {
-          const label =
-            leaf.data.name.length > 18 ? `${leaf.data.name.slice(0, 17)}…` : leaf.data.name;
-          context.fillStyle = "rgba(255,255,255,0.94)";
-          context.font = "12px system-ui";
-          context.fillText(label, leaf.x0 + 6, leaf.y0 + 16);
-          if (boxHeight > 38) {
-            context.fillStyle = "rgba(255,255,255,0.62)";
-            context.fillText(formatBytes(leaf.data.value), leaf.x0 + 6, leaf.y0 + 32);
-          }
+        if (height > 40) {
+          context.fillStyle = "rgba(255,255,255,0.65)";
+          context.font = "11px system-ui, sans-serif";
+          context.fillText(formatBytes(cell.size), cell.x0 + 7, cell.y0 + 32);
         }
 
-        cells.current.push({
-          x0: leaf.x0,
-          y0: leaf.y0,
-          x1: leaf.x1,
-          y1: leaf.y1,
-          path: leaf.data.path,
-        });
+        context.restore();
       }
+    });
+  }
+
+  function rebuild() {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const width = wrap.clientWidth;
+    const height = wrap.clientHeight;
+    if (width === 0 || height === 0) return;
+
+    if (items.length === 0) {
+      layoutRef.current = { width, height, cells: [] };
+      draw(-1);
+      return;
+    }
+
+    const data = {
+      name: "",
+      path: "",
+      value: 0,
+      children: items.map((item) => ({
+        name: item.name,
+        path: item.path,
+        value: Math.max(item.size, 1),
+      })),
     };
 
-    draw();
-    const observer = new ResizeObserver(draw);
+    const root = hierarchy<any>(data)
+      .sum((node: any) => node.value ?? 0)
+      .sort((left: any, right: any) => (right.value ?? 0) - (left.value ?? 0));
+
+    treemap<any>().size([width, height]).paddingInner(2).paddingOuter(0).tile(treemapSquarify)(root);
+
+    const leaves = root.leaves() as any[];
+    const max = Math.max(...leaves.map((leaf) => leaf.value as number), 1);
+    const cells: Cell[] = leaves
+      .filter((leaf) => leaf.x1 - leaf.x0 >= 2 && leaf.y1 - leaf.y0 >= 2)
+      .map((leaf, index) => ({
+        x0: leaf.x0,
+        y0: leaf.y0,
+        x1: leaf.x1,
+        y1: leaf.y1,
+        path: leaf.data.path,
+        name: leaf.data.name,
+        size: leaf.data.value,
+        color: colorFor(index, leaf.data.value, max),
+      }));
+
+    layoutRef.current = { width, height, cells };
+    draw(hoverRef.current);
+  }
+
+  useEffect(() => {
+    rebuild();
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const observer = new ResizeObserver(rebuild);
     observer.observe(wrap);
     return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
 
-  const handleClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
+  const hit = (event: React.MouseEvent<HTMLCanvasElement>): { index: number; cell: Cell } | null => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) return null;
     const bounds = canvas.getBoundingClientRect();
     const x = event.clientX - bounds.left;
     const y = event.clientY - bounds.top;
-    const hit = cells.current.find(
+    const index = layoutRef.current.cells.findIndex(
       (cell) => x >= cell.x0 && x <= cell.x1 && y >= cell.y0 && y <= cell.y1,
     );
-    if (hit) onOpen(hit.path);
+    return index >= 0 ? { index, cell: layoutRef.current.cells[index] } : null;
+  };
+
+  const handleMove = (event: React.MouseEvent<HTMLCanvasElement>) => {
+    const found = hit(event);
+    const index = found?.index ?? -1;
+    if (index !== hoverRef.current) {
+      hoverRef.current = index;
+      draw(index);
+    }
+    setTooltip(found ? { x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY, cell: found.cell } : null);
   };
 
   return (
     <div className="treemap-wrap" ref={wrapRef}>
-      <canvas ref={canvasRef} onClick={handleClick} />
+      <canvas
+        ref={canvasRef}
+        onMouseMove={handleMove}
+        onMouseLeave={() => {
+          hoverRef.current = -1;
+          draw(-1);
+          setTooltip(null);
+        }}
+        onClick={(event) => {
+          const found = hit(event);
+          if (found) onOpen(found.cell.path);
+        }}
+      />
+      {tooltip ? (
+        <div className="tooltip" style={{ left: tooltip.x, top: tooltip.y }}>
+          <strong>{tooltip.cell.name}</strong>
+          <span>{formatBytes(tooltip.cell.size)}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

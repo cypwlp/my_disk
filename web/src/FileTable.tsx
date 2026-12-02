@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ScannedEntry } from "./types";
 import { formatBytes } from "./Treemap";
+import { IconEmpty, IconFile, IconFolder } from "./Icons";
 
 interface Props {
   items: ScannedEntry[];
@@ -9,47 +10,59 @@ interface Props {
   empty: string;
 }
 
+const ROW_HEIGHT = 34;
+
 export function FileTable({ items, onOpen, empty }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 32,
+    estimateSize: () => ROW_HEIGHT,
     overscan: 14,
   });
 
   return (
-    <div className="table" ref={scrollRef}>
-      {items.length === 0 ? (
-        <div className="empty">{empty}</div>
-      ) : (
-        <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-          {virtualizer.getVirtualItems().map((row) => {
-            const item = items[row.index];
-            return (
-              <div
-                key={row.key}
-                className="row"
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: row.size,
-                  transform: `translateY(${row.start}px)`,
-                }}
-                onClick={() => onOpen(item.path)}
-              >
-                <span className={`kind ${item.kind}`}>{item.kind === "dir" ? "▸" : "·"}</span>
-                <span className="name" title={item.path}>
-                  {item.name}
-                </span>
-                <span className="size">{formatBytes(item.size)}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
+    <div className="table-shell">
+      <div className="table-head">
+        <span className="name">Name</span>
+        <span className="size">Size</span>
+      </div>
+      <div className="table" ref={scrollRef}>
+        {items.length === 0 ? (
+          <div className="empty">
+            <IconEmpty />
+            <span>{empty}</span>
+          </div>
+        ) : (
+          <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+            {virtualizer.getVirtualItems().map((row) => {
+              const item = items[row.index];
+              return (
+                <div
+                  key={row.key}
+                  className="row"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    height: row.size,
+                    transform: `translateY(${row.start}px)`,
+                  }}
+                  onClick={() => onOpen(item.path)}
+                  title={item.path}
+                >
+                  <span className={`icon ${item.kind}`}>
+                    {item.kind === "dir" ? <IconFolder /> : <IconFile />}
+                  </span>
+                  <span className="name">{item.name}</span>
+                  <span className="size">{formatBytes(item.size)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
