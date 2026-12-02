@@ -103,3 +103,24 @@ where
 pub fn trash_delete(path: &Path) -> Result<(), String> {
     trash::delete(path).map_err(|error| error.to_string())
 }
+
+fn permanent_delete(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeleteMode {
+    /// Recoverable: the OS trash.
+    Trash,
+    /// Irreversible; callers must confirm before reaching this.
+    Permanent,
+}
+
+/// Returns the deleter for a mode, so callers never pick a raw filesystem call.
+pub fn deleter_for(mode: DeleteMode) -> impl FnMut(&Path) -> Result<(), String> {
+    move |path| match mode {
+        DeleteMode::Trash => trash_delete(path),
+        DeleteMode::Permanent => permanent_delete(path),
+    }
+}

@@ -31,6 +31,8 @@ export const api = {
     root: string;
     minAgeDays: number;
     limit: number;
+    mode: "trash" | "permanent";
+    confirm: boolean;
   }) => invoke<CleanReport>("clean_apply", args),
 };
 

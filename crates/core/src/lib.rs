@@ -11,7 +11,9 @@ pub mod models;
 pub mod rules;
 pub mod scan;
 
-pub use clean::{apply, plan, trash_delete, CleanItem, CleanReport, SkippedItem};
+pub use clean::{
+    apply, deleter_for, plan, trash_delete, CleanItem, CleanReport, DeleteMode, SkippedItem,
+};
 pub use diff::{DiffReport, EntryChange};
 pub use guard::{ensure_within, forbidden_reason, has_parent_escape, normalize, GuardError};
 pub use index::{Index, IndexError};
@@ -19,5 +21,8 @@ pub use models::{
     EntryKind, ScanOptions, ScanOutcome, ScanProgress, ScanStatus, ScanStats, ScanSummary,
     ScannedEntry, SkippedPath,
 };
-pub use rules::{findings, rule_by_id, rule_roots, Finding, Risk, Rule, RULES};
+pub use rules::{
+    all_rules, builtin_rules, findings, load_custom_rules, rule_by_id, rule_roots, Finding, Platform,
+    Risk, RuleSpec,
+};
 pub use scan::{scan, scan_to_stats, Cancel, ScanError};

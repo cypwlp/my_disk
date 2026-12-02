@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[derive(Clone, Default)]
 struct AppState {
     db_path: Arc<Mutex<Option<String>>>,
+    rules_path: Arc<Mutex<Option<String>>>,
     cancel: Arc<Mutex<Option<Cancel>>>,
     scanning: Arc<AtomicBool>,
 }
@@ -35,6 +36,23 @@ struct DoneEvent {
     skipped: usize,
     elapsed_ms: u64,
     cancelled: bool,
+}
+
+fn load_rules(state: &AppState) -> Result<Vec<mydisk_core::RuleSpec>, String> {
+    let path = state
+        .rules_path
+        .lock()
+        .map_err(|_| "state poisoned".to_string())?
+        .clone();
+
+    let custom = match path {
+        Some(path) if !path.is_empty() && Path::new(&path).exists() => {
+            mydisk_core::load_custom_rules(Path::new(&path))?
+        }
+        _ => Vec::new(),
+    };
+
+    Ok(mydisk_core::all_rules(&custom))
 }
 
 fn open_index(state: &AppState) -> Result<Index, String> {
@@ -237,7 +255,8 @@ fn children(
 #[tauri::command]
 fn findings(state: State<'_, AppState>, scan_id: i64) -> Result<Vec<Finding>, String> {
     let index = open_index(state.inner())?;
-    mydisk_core::findings(&index, scan_id).map_err(|error| error.to_string())
+    let rules = load_rules(state.inner())?;
+    mydisk_core::findings(&index, scan_id, &rules).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -261,9 +280,22 @@ fn clean_apply(
     root: String,
     min_age_days: u32,
     limit: usize,
+    mode: Option<String>,
+    confirm: Option<bool>,
 ) -> Result<CleanReport, String> {
-    let rule = mydisk_core::rule_by_id(&rule_id)
+    let rules = load_rules(state.inner())?;
+    let rule = mydisk_core::rule_by_id(&rules, &rule_id)
         .ok_or_else(|| format!("unknown rule: {rule_id}"))?;
+
+    let delete_mode = match mode.as_deref() {
+        Some("permanent") => {
+            if confirm != Some(true) {
+                return Err("permanent deletion requires explicit confirmation".to_string());
+            }
+            mydisk_core::DeleteMode::Permanent
+        }
+        _ => mydisk_core::DeleteMode::Trash,
+    };
 
     // The frontend may only clean a root the rule itself declared; otherwise a
     // compromised or buggy UI could point a low-risk rule at any directory.
@@ -276,7 +308,7 @@ fn clean_apply(
     let mut index = open_index(state.inner())?;
     let items = mydisk_core::plan(&index, scan_id, target, min_age_days, limit)
         .map_err(|error| error.to_string())?;
-    let report = mydisk_core::apply(target, &items, false, mydisk_core::trash_delete);
+    let report = mydisk_core::apply(target, &items, false, mydisk_core::deleter_for(delete_mode));
 
     index
         .write_audit(
@@ -286,7 +318,7 @@ fn clean_apply(
             false,
             if report.skipped.is_empty() { "ok" } else { "partial" },
             &format!(
-                "{} files, {} skipped",
+                "{} files, {} skipped, mode={delete_mode:?}",
                 report.deleted_files,
                 report.skipped.len()
             ),

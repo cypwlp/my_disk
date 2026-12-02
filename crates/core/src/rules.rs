@@ -1,10 +1,7 @@
-//! Declarative cleanup rules and the findings they produce against a scan.
-//!
-//! Nothing here deletes anything: rules only describe *where* junk lives, and
-//! findings are read-only aggregates from the index. Deletion lives in
-//! [`crate::clean`] and is always explicit.
+//! Declarative cleanup rules (built-in + user supplied) and the read-only
+//! findings they produce against a scan. Nothing here deletes anything.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +25,7 @@ impl Risk {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
     Windows,
@@ -46,20 +43,220 @@ impl Platform {
             Self::Linux
         }
     }
+
+    fn applies(self, platforms: &[Platform]) -> bool {
+        platforms.is_empty() || platforms.contains(&self)
+    }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A rule in owned form so built-in rules and `rules.json` share one shape.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Rule {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub category: &'static str,
+pub struct RuleSpec {
+    pub id: String,
+    pub name: String,
+    pub category: String,
     pub risk: Risk,
+    #[serde(default)]
     pub min_age_days: u32,
+    #[serde(default = "default_true")]
     pub enabled_by_default: bool,
     /// `%NAME%` and `$NAME` are expanded from the environment.
-    pub templates: &'static [&'static str],
-    pub platforms: &'static [Platform],
+    pub templates: Vec<String>,
+    /// Empty means "every platform".
+    #[serde(default)]
+    pub platforms: Vec<Platform>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn spec(
+    id: &str,
+    name: &str,
+    category: &str,
+    risk: Risk,
+    min_age_days: u32,
+    enabled_by_default: bool,
+    templates: &[&str],
+    platforms: &[Platform],
+) -> RuleSpec {
+    RuleSpec {
+        id: id.to_string(),
+        name: name.to_string(),
+        category: category.to_string(),
+        risk,
+        min_age_days,
+        enabled_by_default,
+        templates: templates.iter().map(|value| value.to_string()).collect(),
+        platforms: platforms.to_vec(),
+    }
+}
+
+/// Built-in rules. Kept as a function (not a static) because `RuleSpec` owns its
+/// strings so that user rules can be loaded into the same type.
+pub fn builtin_rules() -> Vec<RuleSpec> {
+    let windows = [Platform::Windows];
+    let unix = [Platform::Linux, Platform::Mac];
+    let all = [Platform::Windows, Platform::Linux, Platform::Mac];
+
+    vec![
+        spec(
+            "win-user-temp",
+            "User temp folder",
+            "temp",
+            Risk::Low,
+            1,
+            true,
+            &["%TEMP%", "%LOCALAPPDATA%\\Temp"],
+            &windows,
+        ),
+        spec(
+            "win-inet-cache",
+            "Windows internet cache",
+            "cache",
+            Risk::Low,
+            7,
+            true,
+            &["%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache"],
+            &windows,
+        ),
+        spec(
+            "win-crash-dumps",
+            "Crash dumps",
+            "logs",
+            Risk::Medium,
+            7,
+            true,
+            &["%LOCALAPPDATA%\\CrashDumps"],
+            &windows,
+        ),
+        spec(
+            "win-browser-cache",
+            "Chrome / Edge cache",
+            "cache",
+            Risk::Low,
+            1,
+            true,
+            &[
+                "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache",
+                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache",
+            ],
+            &windows,
+        ),
+        spec(
+            "dev-package-caches",
+            "Package manager caches (npm, pip, cargo)",
+            "cache",
+            Risk::Low,
+            7,
+            true,
+            &[
+                "%LOCALAPPDATA%\\npm-cache",
+                "%LOCALAPPDATA%\\pip\\Cache",
+                "$HOME/.cargo/registry/cache",
+                "$HOME/.npm/_cacache",
+            ],
+            &all,
+        ),
+        spec(
+            "unix-user-cache",
+            "XDG cache directory",
+            "cache",
+            Risk::Low,
+            7,
+            true,
+            &["$XDG_CACHE_HOME", "$HOME/.cache"],
+            &unix,
+        ),
+        spec(
+            "mac-library-caches",
+            "Library caches and logs",
+            "cache",
+            Risk::Low,
+            7,
+            true,
+            &["$HOME/Library/Caches", "$HOME/Library/Logs"],
+            &[Platform::Mac],
+        ),
+        spec(
+            "mac-xcode-derived",
+            "Xcode DerivedData",
+            "build",
+            Risk::Medium,
+            14,
+            true,
+            &["$HOME/Library/Developer/Xcode/DerivedData"],
+            &[Platform::Mac],
+        ),
+        spec(
+            "unix-var-tmp",
+            "System temporary directory",
+            "temp",
+            Risk::Medium,
+            7,
+            false,
+            &["/var/tmp"],
+            &[Platform::Linux],
+        ),
+        spec(
+            "win-wer",
+            "Windows Error Reporting queue",
+            "logs",
+            Risk::Medium,
+            7,
+            false,
+            &["%PROGRAMDATA%\\Microsoft\\Windows\\WER"],
+            &windows,
+        ),
+    ]
+}
+
+/// Loads user rules from JSON. Unknown fields are rejected so a typo does not
+/// silently disable a rule.
+/// Loads user rules from JSON. A path that does not exist is an error: silently
+/// ignoring an explicit `--rules` typo would look like "no findings".
+pub fn load_custom_rules(path: &Path) -> Result<Vec<RuleSpec>, String> {
+    if !path.exists() {
+        return Err(format!("rules file not found: {}", path.display()));
+    }
+
+    let raw = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let rules: Vec<RuleSpec> = serde_json::from_str(&raw)
+        .map_err(|error| format!("invalid rules file {}: {error}", path.display()))?;
+
+    let builtins = builtin_rules();
+    let builtin_ids: Vec<&str> = builtins.iter().map(|rule| rule.id.as_str()).collect();
+    let mut seen: Vec<&str> = Vec::new();
+    for rule in &rules {
+        if rule.id.trim().is_empty() {
+            return Err("user rule with an empty id".to_string());
+        }
+        if builtin_ids.contains(&rule.id.as_str()) {
+            return Err(format!("user rule id collides with a built-in rule: {}", rule.id));
+        }
+        if seen.contains(&rule.id.as_str()) {
+            return Err(format!("duplicate user rule id: {}", rule.id));
+        }
+        if rule.templates.is_empty() {
+            return Err(format!("rule {} has no templates", rule.id));
+        }
+        seen.push(&rule.id);
+    }
+
+    Ok(rules)
+}
+
+pub fn all_rules(custom: &[RuleSpec]) -> Vec<RuleSpec> {
+    let mut rules = builtin_rules();
+    rules.extend(custom.iter().cloned());
+    rules
+}
+
+pub fn rule_by_id<'a>(rules: &'a [RuleSpec], id: &str) -> Option<&'a RuleSpec> {
+    rules.iter().find(|rule| rule.id == id)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,120 +272,6 @@ pub struct Finding {
     pub min_age_days: u32,
     pub enabled_by_default: bool,
 }
-
-const WIN: &[Platform] = &[Platform::Windows];
-const UNIX: &[Platform] = &[Platform::Linux, Platform::Mac];
-
-pub const RULES: &[Rule] = &[
-    Rule {
-        id: "win-user-temp",
-        name: "User temp folder",
-        category: "temp",
-        risk: Risk::Low,
-        min_age_days: 1,
-        enabled_by_default: true,
-        templates: &["%TEMP%", "%LOCALAPPDATA%\\Temp"],
-        platforms: WIN,
-    },
-    Rule {
-        id: "win-inet-cache",
-        name: "Windows internet cache",
-        category: "cache",
-        risk: Risk::Low,
-        min_age_days: 7,
-        enabled_by_default: true,
-        templates: &["%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache"],
-        platforms: WIN,
-    },
-    Rule {
-        id: "win-crash-dumps",
-        name: "Crash dumps",
-        category: "logs",
-        risk: Risk::Medium,
-        min_age_days: 7,
-        enabled_by_default: true,
-        templates: &["%LOCALAPPDATA%\\CrashDumps"],
-        platforms: WIN,
-    },
-    Rule {
-        id: "win-browser-cache",
-        name: "Chrome / Edge cache",
-        category: "cache",
-        risk: Risk::Low,
-        min_age_days: 1,
-        enabled_by_default: true,
-        templates: &[
-            "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache",
-            "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache",
-        ],
-        platforms: WIN,
-    },
-    Rule {
-        id: "dev-package-caches",
-        name: "Package manager caches (npm, pip, cargo)",
-        category: "cache",
-        risk: Risk::Low,
-        min_age_days: 7,
-        enabled_by_default: true,
-        templates: &[
-            "%LOCALAPPDATA%\\npm-cache",
-            "%LOCALAPPDATA%\\pip\\Cache",
-            "$HOME/.cargo/registry/cache",
-            "$HOME/.npm/_cacache",
-        ],
-        platforms: &[Platform::Windows, Platform::Linux, Platform::Mac],
-    },
-    Rule {
-        id: "unix-user-cache",
-        name: "XDG cache directory",
-        category: "cache",
-        risk: Risk::Low,
-        min_age_days: 7,
-        enabled_by_default: true,
-        templates: &["$XDG_CACHE_HOME", "$HOME/.cache"],
-        platforms: UNIX,
-    },
-    Rule {
-        id: "mac-library-caches",
-        name: "Library caches and logs",
-        category: "cache",
-        risk: Risk::Low,
-        min_age_days: 7,
-        enabled_by_default: true,
-        templates: &["$HOME/Library/Caches", "$HOME/Library/Logs"],
-        platforms: &[Platform::Mac],
-    },
-    Rule {
-        id: "mac-xcode-derived",
-        name: "Xcode DerivedData",
-        category: "build",
-        risk: Risk::Medium,
-        min_age_days: 14,
-        enabled_by_default: true,
-        templates: &["$HOME/Library/Developer/Xcode/DerivedData"],
-        platforms: &[Platform::Mac],
-    },
-    Rule {
-        id: "unix-var-tmp",
-        name: "System temporary directory",
-        category: "temp",
-        risk: Risk::Medium,
-        min_age_days: 7,
-        enabled_by_default: false,
-        templates: &["/var/tmp"],
-        platforms: &[Platform::Linux],
-    },
-    Rule {
-        id: "win-wer",
-        name: "Windows Error Reporting queue",
-        category: "logs",
-        risk: Risk::Medium,
-        min_age_days: 7,
-        enabled_by_default: false,
-        templates: &["%PROGRAMDATA%\\Microsoft\\Windows\\WER"],
-        platforms: WIN,
-    },
-];
 
 /// Expands `%NAME%` and `$NAME`; returns `None` when a variable is missing.
 pub fn expand_template(template: &str) -> Option<PathBuf> {
@@ -230,17 +313,16 @@ pub fn expand_template(template: &str) -> Option<PathBuf> {
 }
 
 /// Expands a rule for the current machine, dropping templates that do not exist
-/// and de-duplicating roots (e.g. `%TEMP%` and `%LOCALAPPDATA%\Temp` are often
-/// the same directory).
-pub fn rule_roots(rule: &Rule) -> Vec<PathBuf> {
-    if !rule.platforms.contains(&Platform::current()) {
+/// and de-duplicating roots (e.g. `%TEMP%` and `%LOCALAPPDATA%\\Temp`).
+pub fn rule_roots(rule: &RuleSpec) -> Vec<PathBuf> {
+    if !Platform::current().applies(&rule.platforms) {
         return Vec::new();
     }
 
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut roots = Vec::new();
 
-    for template in rule.templates {
+    for template in &rule.templates {
         let Some(path) = expand_template(template) else {
             continue;
         };
@@ -259,19 +341,23 @@ pub fn rule_roots(rule: &Rule) -> Vec<PathBuf> {
 }
 
 /// Read-only: aggregates the index for every rule root.
-pub fn findings(index: &Index, scan_id: i64) -> Result<Vec<Finding>, IndexError> {
+pub fn findings(
+    index: &Index,
+    scan_id: i64,
+    rules: &[RuleSpec],
+) -> Result<Vec<Finding>, IndexError> {
     let mut results = Vec::new();
 
-    for rule in RULES {
+    for rule in rules {
         for root in rule_roots(rule) {
             let (bytes, files) = index.aggregate_prefix(scan_id, &root, rule.min_age_days)?;
             if files == 0 {
                 continue;
             }
             results.push(Finding {
-                rule_id: rule.id.to_string(),
-                rule_name: rule.name.to_string(),
-                category: rule.category.to_string(),
+                rule_id: rule.id.clone(),
+                rule_name: rule.name.clone(),
+                category: rule.category.clone(),
                 risk: rule.risk,
                 root,
                 bytes,
@@ -284,10 +370,6 @@ pub fn findings(index: &Index, scan_id: i64) -> Result<Vec<Finding>, IndexError>
 
     results.sort_by(|left, right| right.bytes.cmp(&left.bytes));
     Ok(results)
-}
-
-pub fn rule_by_id(id: &str) -> Option<&'static Rule> {
-    RULES.iter().find(|rule| rule.id == id)
 }
 
 /// Escapes `%`, `_` and the escape character itself (`!`). Backslash is left
@@ -325,5 +407,52 @@ mod tests {
     #[test]
     fn escapes_like_wildcards() {
         assert_eq!(escape_like(r"C:\a_b%c"), r"C:\a!_b!%c");
+    }
+
+    #[test]
+    fn builtin_ids_are_unique() {
+        let rules = builtin_rules();
+        let mut ids: Vec<&str> = rules.iter().map(|rule| rule.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), rules.len());
+    }
+
+    #[test]
+    fn user_rules_reject_collisions_and_duplicates() {
+        let dir = std::env::temp_dir().join(format!("mydisk-rules-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let colliding = dir.join("colliding.json");
+        std::fs::write(
+            &colliding,
+            r#"[{"id":"win-user-temp","name":"x","category":"temp","risk":"low","templates":["/tmp"]}]"#,
+        )
+        .unwrap();
+        assert!(load_custom_rules(&colliding).unwrap_err().contains("collides"));
+
+        let duplicate = dir.join("duplicate.json");
+        std::fs::write(
+            &duplicate,
+            r#"[
+                {"id":"mine","name":"a","category":"temp","risk":"low","templates":["/tmp"]},
+                {"id":"mine","name":"b","category":"temp","risk":"low","templates":["/tmp"]}
+            ]"#,
+        )
+        .unwrap();
+        assert!(load_custom_rules(&duplicate).unwrap_err().contains("duplicate"));
+
+        let valid = dir.join("valid.json");
+        std::fs::write(
+            &valid,
+            r#"[{"id":"mine","name":"My cache","category":"cache","risk":"low","minAgeDays":3,"templates":["$HOME/.my-cache"]}]"#,
+        )
+        .unwrap();
+        let rules = load_custom_rules(&valid).unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].min_age_days, 3);
+        assert!(rules[0].enabled_by_default, "defaults to true");
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

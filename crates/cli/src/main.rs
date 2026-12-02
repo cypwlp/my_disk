@@ -47,20 +47,36 @@ fn usage() {
     );
 }
 
+/// Flags that never take a value. Without this list `--apply --permanent` would
+/// parse `--permanent` as the value of `--apply` (and a destructive command
+/// would silently run in the wrong mode).
+const SWITCHES: &[&str] = &["apply", "permanent", "confirm-permanent"];
+
+#[derive(Debug)]
 struct Args {
     positional: Vec<String>,
     flags: Vec<(String, String)>,
+    switches: Vec<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut positional = Vec::new();
     let mut flags = Vec::new();
+    let mut switches = Vec::new();
     let mut index = 0;
+
     while index < args.len() {
         let arg = &args[index];
         if let Some(name) = arg.strip_prefix("--") {
+            if SWITCHES.contains(&name) {
+                switches.push(name.to_string());
+                index += 1;
+                continue;
+            }
+
             let value = args
                 .get(index + 1)
+                .filter(|value| !value.starts_with("--"))
                 .ok_or_else(|| format!("--{name} needs a value"))?;
             flags.push((name.to_string(), value.clone()));
             index += 2;
@@ -69,7 +85,12 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             index += 1;
         }
     }
-    Ok(Args { positional, flags })
+
+    Ok(Args {
+        positional,
+        flags,
+        switches,
+    })
 }
 
 impl Args {
@@ -78,6 +99,10 @@ impl Args {
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    fn switch(&self, name: &str) -> bool {
+        self.switches.iter().any(|key| key == name)
     }
 
     fn db(&self) -> PathBuf {
@@ -103,6 +128,14 @@ impl Args {
     }
 }
 
+fn load_rules(parsed: &Args) -> Result<Vec<mydisk_core::RuleSpec>, String> {
+    let custom = match parsed.flag("rules") {
+        Some(path) => mydisk_core::load_custom_rules(Path::new(path))?,
+        None => Vec::new(),
+    };
+    Ok(mydisk_core::all_rules(&custom))
+}
+
 fn cmd_scan(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
     let root = parsed
@@ -116,6 +149,27 @@ fn cmd_scan(args: &[String]) -> Result<(), String> {
 
     let db = parsed.db();
     let mut index = Index::open(&db).map_err(|err| err.to_string())?;
+
+    if let Some(hours) = parsed.flag("if-stale") {
+        let hours: i64 = hours
+            .parse()
+            .map_err(|_| format!("invalid --if-stale value: {hours}"))?;
+        if let Some(previous) = index
+            .latest_scan_for_root(root)
+            .map_err(|err| err.to_string())?
+        {
+            let finished = previous.finished_at.unwrap_or(previous.started_at);
+            if mydisk_core::index::now_secs() - finished < hours * 3_600 {
+                println!(
+                    "scan #{} of {} is fresh (< {hours}h); skipping",
+                    previous.id,
+                    previous.root.display()
+                );
+                return Ok(());
+            }
+        }
+    }
+
     let batch_size = parsed
         .flag("batch")
         .and_then(|value| value.parse::<usize>().ok())
@@ -212,16 +266,25 @@ fn cmd_clean(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
     let mut index = Index::open(&parsed.db()).map_err(|err| err.to_string())?;
     let scan_id = parsed.scan_id(&index)?;
+    let rules = load_rules(&parsed)?;
 
     if let Some(rule_id) = parsed.flag("rule") {
-        let rule = mydisk_core::rule_by_id(rule_id)
+        let rule = mydisk_core::rule_by_id(&rules, rule_id)
             .ok_or_else(|| format!("unknown rule: {rule_id}"))?;
         let roots = mydisk_core::rule_roots(rule);
         if roots.is_empty() {
             return Err(format!("rule {rule_id} has no existing roots on this machine"));
         }
 
-        let apply = parsed.flag("apply").is_some();
+        let apply = parsed.switch("apply");
+        let mode = if parsed.switch("permanent") {
+            if !parsed.switch("confirm-permanent") {
+                return Err("--permanent also requires --confirm-permanent".to_string());
+            }
+            mydisk_core::DeleteMode::Permanent
+        } else {
+            mydisk_core::DeleteMode::Trash
+        };
         let limit = parsed.limit().max(1);
         let mut total_files = 0u64;
         let mut total_bytes = 0u64;
@@ -230,7 +293,7 @@ fn cmd_clean(args: &[String]) -> Result<(), String> {
         for root in roots {
             let items = mydisk_core::plan(&index, scan_id, &root, rule.min_age_days, limit)
                 .map_err(|err| err.to_string())?;
-            let report = mydisk_core::apply(&root, &items, !apply, mydisk_core::trash_delete);
+            let report = mydisk_core::apply(&root, &items, !apply, mydisk_core::deleter_for(mode));
 
             index
                 .write_audit(
@@ -239,7 +302,7 @@ fn cmd_clean(args: &[String]) -> Result<(), String> {
                     report.deleted_bytes,
                     !apply,
                     "ok",
-                    &format!("{} files", report.deleted_files),
+                    &format!("{} files, mode={mode:?}", report.deleted_files),
                 )
                 .map_err(|err| err.to_string())?;
 
@@ -250,7 +313,11 @@ fn cmd_clean(args: &[String]) -> Result<(), String> {
 
         println!(
             "{} · {} files · {} · {} skipped",
-            if apply { "moved to trash" } else { "dry-run" },
+            match (apply, mode) {
+                (false, _) => "dry-run",
+                (true, mydisk_core::DeleteMode::Permanent) => "permanently deleted",
+                (true, mydisk_core::DeleteMode::Trash) => "moved to trash",
+            },
             total_files,
             human(total_bytes),
             skipped
@@ -258,7 +325,8 @@ fn cmd_clean(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let findings = mydisk_core::findings(&index, scan_id).map_err(|err| err.to_string())?;
+    let findings =
+        mydisk_core::findings(&index, scan_id, &rules).map_err(|err| err.to_string())?;
     if findings.is_empty() {
         println!("No cleanup findings in scan #{scan_id}.");
         return Ok(());
@@ -329,6 +397,38 @@ fn print_changes(title: &str, changes: &[mydisk_core::EntryChange]) {
   {title}:");
     for change in changes {
         println!("    {:>+12}  {}", change.delta, change.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Args {
+        parse_args(&values.iter().map(|value| value.to_string()).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn boolean_switches_do_not_consume_the_next_flag() {
+        let parsed = args(&["--apply", "--permanent"]);
+        assert!(parsed.switch("apply"));
+        assert!(parsed.switch("permanent"));
+        assert!(!parsed.switch("confirm-permanent"));
+        assert!(parsed.flag("apply").is_none());
+    }
+
+    #[test]
+    fn value_flags_still_work() {
+        let parsed = args(&["--db", "x.db", "--limit", "5", "--confirm-permanent"]);
+        assert_eq!(parsed.flag("db"), Some("x.db"));
+        assert_eq!(parsed.limit(), 5);
+        assert!(parsed.switch("confirm-permanent"));
+    }
+
+    #[test]
+    fn a_value_flag_followed_by_another_flag_is_an_error() {
+        let error = parse_args(&["--db".into()]).unwrap_err();
+        assert!(error.contains("needs a value"));
     }
 }
 

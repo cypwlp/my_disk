@@ -18,6 +18,7 @@ export default function App() {
   const [panelEntries, setPanelEntries] = useState<ScannedEntry[]>([]);
   const [diff, setDiff] = useState<DiffReport | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
+  const [permanent, setPermanent] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState("");
@@ -103,7 +104,12 @@ export default function App() {
   const clean = async (finding: Finding) => {
     if (scanId === null) return;
     const confirmed = window.confirm(
-      `Move ${finding.files} files (${formatBytes(finding.bytes)}) to the trash?
+      permanent
+        ? `PERMANENTLY delete ${finding.files} files (${formatBytes(finding.bytes)})?
+This cannot be undone.
+
+${finding.root}`
+        : `Move ${finding.files} files (${formatBytes(finding.bytes)}) to the trash?
 
 ${finding.root}`,
     );
@@ -116,10 +122,14 @@ ${finding.root}`,
         root: finding.root,
         minAgeDays: finding.minAgeDays,
         limit: 500,
+        mode: permanent ? "permanent" : "trash",
+        confirm: true,
       });
       const skipped = report.skipped.length > 0 ? `, ${report.skipped.length} skipped` : "";
       setMessage(
-        `moved ${report.deletedFiles} files (${formatBytes(report.deletedBytes)}) to trash${skipped}`,
+        `${permanent ? "deleted" : "moved"} ${report.deletedFiles} files (${formatBytes(
+          report.deletedBytes,
+        )})${permanent ? " permanently" : " to trash"}${skipped}`,
       );
       setFindings(await api.findings(scanId));
       if (path) setEntries(await api.children(scanId, path));
@@ -248,6 +258,15 @@ ${finding.root}`,
 
           {panel === "clean" ? (
             <div className="clean">
+              <label className="permanent-toggle">
+                <input
+                  type="checkbox"
+                  checked={permanent}
+                  onChange={(event) => setPermanent(event.target.checked)}
+                />
+                Permanently delete (skips the trash, cannot be undone)
+              </label>
+              <div className="hint">Custom rules: rules.json in the app data folder.</div>
               {findings.length === 0 ? (
                 <div className="empty">No cleanup candidates in this scan.</div>
               ) : (

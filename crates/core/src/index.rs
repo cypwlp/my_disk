@@ -194,6 +194,19 @@ impl Index {
             .optional()?)
     }
 
+    pub fn latest_scan_for_root(&self, root: &Path) -> Result<Option<ScanSummary>, IndexError> {
+        let root = root.to_string_lossy().into_owned();
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, root, status, files, dirs, bytes, skipped, started_at, finished_at
+                   FROM scan WHERE root = ?1 ORDER BY id DESC LIMIT 1",
+                params![root],
+                map_summary,
+            )
+            .optional()?)
+    }
+
     pub fn previous_scan_id(&self, before: i64) -> Result<Option<i64>, IndexError> {
         Ok(self
             .conn
