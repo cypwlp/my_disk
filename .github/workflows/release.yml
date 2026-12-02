@@ -109,6 +109,12 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          # Missing secrets are exported as empty strings, and the bundler treats
+          # "variable present" as "sign this". Drop them so an unsigned build is
+          # really unsigned.
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY                   APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
           args=(--bundles "${{ matrix.bundles }}")
           if [ -n "${{ matrix.target }}" ]; then
             args+=(--target "${{ matrix.target }}")
