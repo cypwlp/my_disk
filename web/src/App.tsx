@@ -1,8 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, events } from "./api";
 import { FileTable } from "./FileTable";
 import { Treemap, formatBytes } from "./Treemap";
-import { IconDisk, IconEmpty, IconFolder, IconScan, IconStop, IconTrash } from "./Icons";
+import {
+  IconDisk,
+  IconEmpty,
+  IconFolder,
+  IconScan,
+  IconSettings,
+  IconStop,
+  IconTrash,
+} from "./Icons";
+import { LANGUAGES, detectLang, translator, type Lang, type Translate } from "./i18n";
 import type {
   Diagnostics,
   DiffReport,
@@ -13,8 +24,19 @@ import type {
 } from "./types";
 
 type Panel = "largest" | "dirs" | "changes" | "clean";
+type Theme = "system" | "light" | "dark";
 
 export default function App() {
+  const [theme, setTheme] = useState<Theme>(
+    () => (localStorage.getItem("mydisk:theme") as Theme | null) ?? "system",
+  );
+  const [lang, setLang] = useState<Lang>(() => detectLang());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const t = useMemo(() => translator(lang), [lang]);
+  const tRef = useRef<Translate>(t);
+  tRef.current = t;
+
   const [db, setDb] = useState("");
   const [root, setRoot] = useState("");
   const [scans, setScans] = useState<ScanSummary[]>([]);
@@ -31,6 +53,23 @@ export default function App() {
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    localStorage.setItem("mydisk:theme", theme);
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      const resolved = theme === "system" ? (media.matches ? "light" : "dark") : theme;
+      document.documentElement.dataset.theme = resolved;
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem("mydisk:lang", lang);
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   useEffect(() => {
     void (async () => {
@@ -58,7 +97,11 @@ export default function App() {
     void events
       .done((done) => {
         setMessage(
-          `scan #${done.scanId}: ${done.files.toLocaleString()} files in ${done.elapsedMs} ms`,
+          tRef.current("messageScanDone", {
+            id: done.scanId,
+            files: done.files.toLocaleString(),
+            ms: done.elapsedMs,
+          }),
         );
       })
       .then((dispose) => disposers.push(dispose));
@@ -87,7 +130,7 @@ export default function App() {
         .then(setFindings)
         .catch((error) => {
           setFindings([]);
-          setMessage(`findings: ${String(error)}`);
+          setMessage(tRef.current("messageFindings", { error: String(error) }));
         });
     } else {
       const previous = scans.find((scan) => scan.id < scanId);
@@ -135,12 +178,34 @@ export default function App() {
     }
   };
 
+  const browse = async () => {
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (typeof selected === "string") {
+        setRoot(selected);
+      }
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
+
+  const reveal = async () => {
+    if (!path) return;
+    try {
+      await revealItemInDir(path);
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
+
   const clean = async (finding: Finding) => {
     if (scanId === null) return;
     const confirmed = window.confirm(
-      permanent
-        ? `PERMANENTLY delete ${finding.files} files (${formatBytes(finding.bytes)})?\nThis cannot be undone.\n\n${finding.root}`
-        : `Move ${finding.files} files (${formatBytes(finding.bytes)}) to the trash?\n\n${finding.root}`,
+      t(permanent ? "confirmPermanent" : "confirmTrash", {
+        files: finding.files,
+        size: formatBytes(finding.bytes),
+        path: finding.root,
+      }),
     );
     if (!confirmed) return;
 
@@ -154,11 +219,15 @@ export default function App() {
         mode: permanent ? "permanent" : "trash",
         confirm: true,
       });
-      const skipped = report.skipped.length > 0 ? `, ${report.skipped.length} skipped` : "";
+      const skipped =
+        report.skipped.length > 0
+          ? t("messageSkipped", { files: report.skipped.length })
+          : "";
       setMessage(
-        `${permanent ? "deleted" : "moved"} ${report.deletedFiles} files (${formatBytes(
-          report.deletedBytes,
-        )})${permanent ? " permanently" : " to trash"}${skipped}`,
+        t(permanent ? "messageDeleted" : "messageMoved", {
+          files: report.deletedFiles,
+          size: formatBytes(report.deletedBytes),
+        }) + skipped,
       );
       setFindings(await api.findings(scanId));
       if (path) setEntries(await api.children(scanId, path));
@@ -178,7 +247,7 @@ export default function App() {
           </div>
           <div className="brand-text">
             <strong>my_disk</strong>
-            <small>disk usage</small>
+            <small>{t("tagline")}</small>
           </div>
         </div>
 
@@ -186,7 +255,7 @@ export default function App() {
           <IconFolder width={14} height={14} />
           <input
             value={root}
-            placeholder="Folder to scan, e.g. C:\Users"
+            placeholder={t("pathPlaceholder")}
             onChange={(event) => setRoot(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") void startScan();
@@ -194,12 +263,17 @@ export default function App() {
           />
         </div>
 
+        <button className="ghost" onClick={() => void browse()}>
+          <IconFolder width={14} height={14} />
+          {t("browse")}
+        </button>
+
         <button className="primary" onClick={() => void startScan()} disabled={scanning}>
           {scanning ? <IconStop width={14} height={14} /> : <IconScan width={14} height={14} />}
-          {scanning ? "Scanning" : "Scan"}
+          {scanning ? t("scanning") : t("scan")}
         </button>
         <button className="ghost" onClick={() => void api.scanCancel()} disabled={!scanning}>
-          Cancel
+          {t("cancel")}
         </button>
 
         <select
@@ -220,6 +294,10 @@ export default function App() {
             </option>
           ))}
         </select>
+
+        <button className="ghost icon-only" onClick={() => setSettingsOpen(true)} title={t("settings")}>
+          <IconSettings width={16} height={16} />
+        </button>
       </header>
 
       <div className="status">
@@ -229,7 +307,9 @@ export default function App() {
             <div className="progress">
               <span />
             </div>
-            <span>{progress ? `${progress.seen.toLocaleString()} entries` : "starting…"}</span>
+            <span>
+              {progress ? `${progress.seen.toLocaleString()} entries` : t("rulesLoading")}
+            </span>
           </>
         ) : null}
         {message ? <span className="message">{message}</span> : null}
@@ -237,24 +317,24 @@ export default function App() {
 
       <div className="stats">
         <div className="stat">
-          <div className="label">Total size</div>
+          <div className="label">{t("totalSize")}</div>
           <div className="value">{summary ? formatBytes(summary.bytes) : "—"}</div>
-          <div className="sub">{scanned ?? "no scan yet"}</div>
+          <div className="sub">{scanned ?? t("noScanYet")}</div>
         </div>
         <div className="stat">
-          <div className="label">Files</div>
+          <div className="label">{t("files")}</div>
           <div className="value">{summary ? summary.files.toLocaleString() : "—"}</div>
-          <div className="sub">{summary ? `scan #${summary.id}` : "run a scan"}</div>
+          <div className="sub">{summary ? `scan #${summary.id}` : t("runAScan")}</div>
         </div>
         <div className="stat">
-          <div className="label">Directories</div>
+          <div className="label">{t("directories")}</div>
           <div className="value">{summary ? summary.dirs.toLocaleString() : "—"}</div>
-          <div className="sub">{summary?.status ?? "idle"}</div>
+          <div className="sub">{summary?.status ?? t("idle")}</div>
         </div>
         <div className="stat">
-          <div className="label">Skipped</div>
+          <div className="label">{t("skipped")}</div>
           <div className="value">{summary ? summary.skipped.toLocaleString() : "—"}</div>
-          <div className="sub">{summary?.skipped ? "permission denied" : "all readable"}</div>
+          <div className="sub">{summary?.skipped ? t("permissionDenied") : t("allReadable")}</div>
         </div>
       </div>
 
@@ -263,34 +343,51 @@ export default function App() {
           <div className="card-header">
             <div className="crumbs">
               {crumbs.map((crumb, index) => (
-                <span key={crumb.value} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <span
+                  key={crumb.value}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                >
                   {index > 0 ? <span className="sep">/</span> : null}
                   <button onClick={() => setPath(crumb.value)}>{crumb.label}</button>
                 </span>
               ))}
-              {crumbs.length === 0 ? <span className="hint">No folder selected</span> : null}
+              {crumbs.length === 0 ? <span className="hint">—</span> : null}
             </div>
+            <button className="ghost icon-only" onClick={() => void reveal()} title={t("reveal")}>
+              <IconReveal />
+            </button>
           </div>
 
           <Treemap items={entries} onOpen={setPath} />
           <div className="table-wrap">
-            <FileTable items={entries} onOpen={setPath} empty="Scan a folder to see its contents." />
+            <FileTable
+              items={entries}
+              onOpen={setPath}
+              empty={t("emptyRoot")}
+              t={t}
+            />
           </div>
         </section>
 
         <aside className="card">
           <div className="tabs">
-            <button className={panel === "largest" ? "active" : ""} onClick={() => setPanel("largest")}>
-              Files
+            <button
+              className={panel === "largest" ? "active" : ""}
+              onClick={() => setPanel("largest")}
+            >
+              {t("tabFiles")}
             </button>
             <button className={panel === "dirs" ? "active" : ""} onClick={() => setPanel("dirs")}>
-              Folders
+              {t("tabFolders")}
             </button>
-            <button className={panel === "changes" ? "active" : ""} onClick={() => setPanel("changes")}>
-              Changes
+            <button
+              className={panel === "changes" ? "active" : ""}
+              onClick={() => setPanel("changes")}
+            >
+              {t("tabChanges")}
             </button>
             <button className={panel === "clean" ? "active" : ""} onClick={() => setPanel("clean")}>
-              Clean
+              {t("tabClean")}
             </button>
           </div>
 
@@ -304,12 +401,12 @@ export default function App() {
                       checked={permanent}
                       onChange={(event) => setPermanent(event.target.checked)}
                     />
-                    Permanently delete (skips the trash)
+                    {t("permanentDelete")}
                   </label>
                   <div className="hint" title={diagnostics?.rulesPath ?? undefined}>
-                    Rules: {diagnostics?.rulesPath ?? "loading…"}
+                    {t("rulesLabel")}: {diagnostics?.rulesPath ?? t("rulesLoading")}
                     {diagnostics
-                      ? ` · ${diagnostics.customRules} custom / ${diagnostics.totalRules} total`
+                      ? ` · ${diagnostics.customRules} / ${diagnostics.totalRules}`
                       : ""}
                   </div>
                 </div>
@@ -317,16 +414,26 @@ export default function App() {
                 {findings.length === 0 ? (
                   <div className="empty">
                     <IconEmpty />
-                    <span>Nothing to clean in this scan.</span>
+                    <span>{t("emptyClean")}</span>
                   </div>
                 ) : (
                   <ul className="findings">
                     {findings.map((finding) => (
                       <li key={`${finding.ruleId}-${finding.root}`}>
                         <div className="finding-head">
-                          <span className={`risk ${finding.risk}`}>{finding.risk}</span>
+                          <span className={`risk ${finding.risk}`}>
+                            {t(
+                              finding.risk === "low"
+                                ? "riskLow"
+                                : finding.risk === "medium"
+                                  ? "riskMedium"
+                                  : "riskHigh",
+                            )}
+                          </span>
                           <strong>{formatBytes(finding.bytes)}</strong>
-                          <span className="muted">{finding.files} files</span>
+                          <span className="muted">
+                            {finding.files} {t("files")}
+                          </span>
                         </div>
                         <div className="finding-path" title={finding.root}>
                           {finding.root}
@@ -335,7 +442,7 @@ export default function App() {
                           <span className="rule">{finding.ruleName}</span>
                           <button onClick={() => void clean(finding)}>
                             <IconTrash width={13} height={13} />
-                            {permanent ? "Delete" : "Trash"}
+                            {permanent ? t("delete") : t("trash")}
                           </button>
                         </div>
                       </li>
@@ -357,15 +464,15 @@ export default function App() {
                   </div>
                   <div className="diff-stats">
                     <div>
-                      <div className="k">Added</div>
+                      <div className="k">{t("added")}</div>
                       <div className="v">{formatBytes(diff.addedBytes)}</div>
                     </div>
                     <div>
-                      <div className="k">Removed</div>
+                      <div className="k">{t("removed")}</div>
                       <div className="v">{formatBytes(diff.removedBytes)}</div>
                     </div>
                     <div>
-                      <div className="k">Grew</div>
+                      <div className="k">{t("grew")}</div>
                       <div className="v">{formatBytes(diff.grewBytes)}</div>
                     </div>
                   </div>
@@ -383,19 +490,87 @@ export default function App() {
               ) : (
                 <div className="empty">
                   <IconEmpty />
-                  <span>Run a second scan to see what changed.</span>
+                  <span>{t("emptyChanges")}</span>
                 </div>
               )
             ) : (
               <FileTable
                 items={panelEntries}
                 onOpen={setPath}
-                empty={panel === "dirs" ? "No folders yet." : "No files yet."}
+                empty={panel === "dirs" ? t("emptyFolders") : t("emptyFiles")}
+                t={t}
               />
             )}
           </div>
         </aside>
       </main>
+
+      {settingsOpen ? (
+        <div className="modal-backdrop" onClick={() => setSettingsOpen(false)}>
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <h2>{t("settings")}</h2>
+
+            <div className="field">
+              <label>{t("theme")}</label>
+              <div className="seg">
+                {(["system", "light", "dark"] as Theme[]).map((value) => (
+                  <button
+                    key={value}
+                    className={theme === value ? "active" : ""}
+                    onClick={() => setTheme(value)}
+                  >
+                    {t(
+                      value === "system"
+                        ? "themeSystem"
+                        : value === "light"
+                          ? "themeLight"
+                          : "themeDark",
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <label>{t("language")}</label>
+              <div className="seg">
+                {LANGUAGES.map((item) => (
+                  <button
+                    key={item.id}
+                    className={lang === item.id ? "active" : ""}
+                    onClick={() => setLang(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <footer>
+              <button onClick={() => setSettingsOpen(false)}>{t("close")}</button>
+            </footer>
+          </div>
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+function IconReveal() {
+  return (
+    <svg
+      width={15}
+      height={15}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M14 4h6v6" />
+      <path d="M20 4 11 13" />
+      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
   );
 }

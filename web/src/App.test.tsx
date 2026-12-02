@@ -9,6 +9,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: vi.fn(async () => {}) }));
 
 // jsdom reports zero-height scroll containers, so the real virtualizer renders
 // nothing. Render every row instead; virtualization itself is TanStack's job.
@@ -113,7 +115,7 @@ it("lists cleanup findings and moves one to the trash after confirmation", async
   await userEvent.click(screen.getByRole("button", { name: "Clean" }));
 
   expect(await screen.findByText("User temp folder")).toBeInTheDocument();
-  expect(screen.getByText("3 files")).toBeInTheDocument();
+  expect(screen.getByText(/3\s*Files/i)).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: "Trash" }));
 

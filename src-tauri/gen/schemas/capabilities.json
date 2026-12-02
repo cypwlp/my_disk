@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Main window. Only my_disk commands are exposed; no filesystem or shell plugins.","local":true,"windows":["main"],"permissions":["core:default"]}}
+{"default":{"identifier":"default","description":"Main window. Only my_disk commands are exposed; no filesystem or shell plugins.","local":true,"windows":["main"],"permissions":["core:default","dialog:default","opener:default","opener:allow-reveal-item-in-dir"]}}

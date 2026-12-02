@@ -3,16 +3,18 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ScannedEntry } from "./types";
 import { formatBytes } from "./Treemap";
 import { IconEmpty, IconFile, IconFolder } from "./Icons";
+import type { Translate } from "./i18n";
 
 interface Props {
   items: ScannedEntry[];
   onOpen: (path: string) => void;
   empty: string;
+  t: Translate;
 }
 
 const ROW_HEIGHT = 34;
 
-export function FileTable({ items, onOpen, empty }: Props) {
+export function FileTable({ items, onOpen, empty, t }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -24,8 +26,8 @@ export function FileTable({ items, onOpen, empty }: Props) {
   return (
     <div className="table-shell">
       <div className="table-head">
-        <span className="name">Name</span>
-        <span className="size">Size</span>
+        <span className="name">{t("nameColumn")}</span>
+        <span className="size">{t("sizeColumn")}</span>
       </div>
       <div className="table" ref={scrollRef}>
         {items.length === 0 ? (
