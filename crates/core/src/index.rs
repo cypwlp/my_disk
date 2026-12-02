@@ -443,26 +443,58 @@ fn prefix_pattern(prefix: &Path) -> String {
     format!("{}%", crate::rules::escape_like(&value))
 }
 
+/// Rows per statement. 400 rows x 7 columns stays well under SQLite's default
+/// 32,766-variable limit while cutting the number of statements by 400x.
+const INSERT_BATCH_ROWS: usize = 400;
+const INSERT_COLUMNS: usize = 7;
+
 fn insert_rows(
     conn: &Connection,
     scan_id: i64,
     entries: &[ScannedEntry],
 ) -> rusqlite::Result<()> {
-    let mut statement = conn.prepare_cached(
-        "INSERT INTO entry (scan_id, path, parent, name, kind, size, mtime)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )?;
-    for entry in entries {
-        statement.execute(params![
-            scan_id,
-            entry.path.to_string_lossy(),
-            entry.parent.to_string_lossy(),
-            entry.name,
-            entry.kind.as_str(),
-            entry.size as i64,
-            entry.mtime,
-        ])?;
+    for chunk in entries.chunks(INSERT_BATCH_ROWS) {
+        let mut sql = String::with_capacity(64 + chunk.len() * 24);
+        sql.push_str(
+            "INSERT INTO entry (scan_id, path, parent, name, kind, size, mtime) VALUES ",
+        );
+        for row in 0..chunk.len() {
+            if row > 0 {
+                sql.push(',');
+            }
+            sql.push('(');
+            for column in 0..INSERT_COLUMNS {
+                if column > 0 {
+                    sql.push(',');
+                }
+                sql.push('?');
+                sql.push_str(&(row * INSERT_COLUMNS + column + 1).to_string());
+            }
+            sql.push(')');
+        }
+
+        let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(chunk.len() * INSERT_COLUMNS);
+        for entry in chunk {
+            values.push(rusqlite::types::Value::Integer(scan_id));
+            values.push(rusqlite::types::Value::Text(
+                entry.path.to_string_lossy().into_owned(),
+            ));
+            values.push(rusqlite::types::Value::Text(
+                entry.parent.to_string_lossy().into_owned(),
+            ));
+            values.push(rusqlite::types::Value::Text(entry.name.clone()));
+            values.push(rusqlite::types::Value::Text(entry.kind.as_str().to_string()));
+            values.push(rusqlite::types::Value::Integer(entry.size as i64));
+            values.push(match entry.mtime {
+                Some(mtime) => rusqlite::types::Value::Integer(mtime),
+                None => rusqlite::types::Value::Null,
+            });
+        }
+
+        let mut statement = conn.prepare_cached(&sql)?;
+        statement.execute(rusqlite::params_from_iter(values.iter()))?;
     }
+
     Ok(())
 }
 

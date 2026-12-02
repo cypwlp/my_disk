@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "mydisk-app"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "mydisk-core",
  "serde",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "mydisk-cli"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "mydisk-core",
  "serde_json",
@@ -1988,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "mydisk-core"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "jwalk",
  "rusqlite",

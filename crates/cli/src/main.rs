@@ -174,7 +174,13 @@ fn cmd_scan(args: &[String]) -> Result<(), String> {
         .flag("batch")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(16_384);
-    let options = ScanOptions::new(root).with_batch_size(batch_size);
+    let threads = parsed
+        .flag("threads")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let options = ScanOptions::new(root)
+        .with_batch_size(batch_size)
+        .with_threads(threads);
     let options_json = serde_json::to_string(&options).map_err(|err| err.to_string())?;
     let scan_id = index
         .begin_scan(root, &options_json)

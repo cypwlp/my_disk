@@ -78,10 +78,14 @@ where
     let mut batch: Vec<ScannedEntry> = Vec::with_capacity(batch_size.min(65_536));
     let mut last_emit = Instant::now();
 
-    for entry in jwalk::WalkDir::new(root)
+    let mut walk = jwalk::WalkDir::new(root)
         .follow_links(options.follow_links)
-        .skip_hidden(false)
-    {
+        .skip_hidden(false);
+    if options.threads > 0 {
+        walk = walk.parallelism(jwalk::Parallelism::RayonNewPool(options.threads));
+    }
+
+    for entry in walk {
         if cancel.is_cancelled() {
             stats.cancelled = true;
             break;
@@ -100,22 +104,6 @@ where
 
         let path = entry.path();
         let file_type = entry.file_type();
-        let meta = match entry.metadata() {
-            Ok(meta) => meta,
-            Err(err) => {
-                stats.skipped.push(SkippedPath {
-                    path: path.display().to_string(),
-                    reason: err.to_string(),
-                });
-                continue;
-            }
-        };
-
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map(|since| since.as_secs() as i64);
 
         let kind = if file_type.is_symlink() {
             EntryKind::Symlink
@@ -127,6 +115,30 @@ where
             EntryKind::Other
         };
 
+        // `metadata()` is a stat syscall per entry; directories and symlinks do
+        // not need one (directory sizes are aggregated, links are not followed).
+        let meta = if kind == EntryKind::File {
+            match entry.metadata() {
+                Ok(meta) => Some(meta),
+                Err(err) => {
+                    stats.skipped.push(SkippedPath {
+                        path: path.display().to_string(),
+                        reason: err.to_string(),
+                    });
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+
+        let mtime = meta
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|since| since.as_secs() as i64);
+        let size = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
+
         let parent = path.parent().map(PathBuf::from).unwrap_or_else(|| root.to_path_buf());
         let name = path
             .file_name()
@@ -136,22 +148,19 @@ where
         match kind {
             EntryKind::Dir => {
                 stats.dirs += 1;
-                dirs.entry(path.clone()).or_insert_with(|| DirAgg {
-                    size: 0,
-                    mtime,
-                });
+                dirs.entry(path.clone()).or_insert(DirAgg { size: 0, mtime });
             }
             EntryKind::File => {
                 stats.files += 1;
-                stats.bytes += meta.len();
-                add_to_ancestors(&mut dirs, root, &path, meta.len());
+                stats.bytes += size;
+                add_to_ancestors(&mut dirs, root, &path, size);
 
                 batch.push(ScannedEntry {
                     path,
                     parent,
                     name,
                     kind,
-                    size: meta.len(),
+                    size,
                     mtime,
                 });
             }

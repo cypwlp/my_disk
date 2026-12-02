@@ -87,6 +87,8 @@ pub struct ScanOptions {
     /// Rows handed to the sink per call. Smaller batches keep cancellation
     /// responsive (and make tests deterministic); larger batches index faster.
     pub batch_size: usize,
+    /// Walker threads; 0 means "rayon's default" (= core count).
+    pub threads: usize,
 }
 
 impl ScanOptions {
@@ -95,11 +97,17 @@ impl ScanOptions {
             root: root.into(),
             follow_links: false,
             batch_size: 4096,
+            threads: 0,
         }
     }
 
     pub fn with_batch_size(mut self, batch_size: usize) -> Self {
         self.batch_size = batch_size.max(1);
+        self
+    }
+
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
         self
     }
 }
