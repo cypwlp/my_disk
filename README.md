@@ -39,7 +39,8 @@ mydisk-cli.exe diff --db index.db
 ## 驗證
 
 ```powershell
-cargo test --workspace      # 9 個測試
+cargo test --workspace      # 16 個測試（核心、清理、差異）
+cd web && npm test          # 3 個元件測試（掃描結果、清理確認、取消確認）
 ```
 
 實測（release，Windows / NTFS）：

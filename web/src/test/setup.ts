@@ -1,0 +1,20 @@
+import "@testing-library/jest-dom/vitest";
+import { afterEach } from "vitest";
+import { cleanup } from "@testing-library/react";
+
+// Vitest runs with `globals: false`, so Testing Library's automatic cleanup
+// hook is not registered. Without this, every test would see the previous
+// test's DOM and queries would match multiple elements.
+afterEach(cleanup);
+
+// jsdom has no ResizeObserver; the treemap only needs it to re-layout on resize.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+if (!("ResizeObserver" in globalThis)) {
+  (globalThis as unknown as { ResizeObserver: typeof ResizeObserverStub }).ResizeObserver =
+    ResizeObserverStub;
+}
