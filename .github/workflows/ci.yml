@@ -85,10 +85,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! cargo build -p mydisk-app 2>&1 | tee tauri-build.log; then
-            tail -n 60 tauri-build.log | while IFS= read -r line; do
-              echo "::error title=Tauri build::$line"
+          # -q keeps "Compiling ..." progress out of the log so the tail is the
+          # actual diagnostic, and GitHub only keeps 10 annotations per step.
+          if ! cargo build -q -p mydisk-app 2>&1 | tee tauri-build.log; then
+            tail -n 9 tauri-build.log | while IFS= read -r line; do
+              echo "::error title=Tauri build::${line}"
             done
             exit 1
           fi
-          tail -n 3 tauri-build.log
