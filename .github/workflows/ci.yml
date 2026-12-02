@@ -81,6 +81,12 @@ jobs:
 
       # `cargo build` output is not exposed by the logs API without a token, so
       # failures are re-emitted as workflow annotations (readable while public).
+      # Release mode uses fat LTO (see .cargo/config.toml); it failed once on
+      # Windows with a rustc stack overrun, so Windows validates it on every run.
+      - name: cargo build --release (Windows only)
+        if: runner.os == 'Windows'
+        run: cargo build --release -p mydisk-app
+
       - name: cargo build (Tauri shell)
         shell: bash
         run: |

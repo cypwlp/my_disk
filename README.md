@@ -51,6 +51,20 @@ cd web && npm test          # 3 個元件測試（掃描結果、清理確認、
 | `my_ccsw`（12,945 檔 / 4.0 GB） | 2.05 s → **0.68–1.02 s**（整趟單一交易後） |
 | `my_ccsw/src-tauri/target`（6,937 檔 / 3.9 GB） | 412 ms（≈16,800 檔/秒） |
 
+## 打包
+
+```powershell
+npm install          # 取得 Tauri CLI
+npm run build        # tauri build → target/release/bundle/
+```
+
+Windows 產出 NSIS 安裝檔（`my_disk_0.1.0_x64-setup.exe`，約 1.8 MB；免安裝版為
+`target/release/mydisk-app.exe`，約 4.7 MB）。Linux（AppImage/deb）與 macOS（dmg）由
+`.github/workflows/release.yml` 在 push `v*` tag 時建置；目前未簽章，macOS 首次需右鍵開啟。
+
+`.cargo/config.toml` 把 `RUST_MIN_STACK` 調大：release profile 的 fat LTO 會讓 rustc 在
+Windows 上以 `STATUS_STACK_BUFFER_OVERRUN` 崩潰。
+
 ## 桌面版
 
 ```powershell

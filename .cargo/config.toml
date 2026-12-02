@@ -1,0 +1,5 @@
+[env]
+# Fat LTO + codegen-units=1 makes rustc overflow its codegen thread stack while
+# compiling tauri-utils (STATUS_STACK_BUFFER_OVERRUN) on Windows. A larger stack
+# keeps the aggressive release profile without changing the output.
+RUST_MIN_STACK = "134217728"
