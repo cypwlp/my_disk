@@ -118,7 +118,16 @@ jobs:
           fi
           npx tauri build "${args[@]}"
 
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.label }}
+          path: tauri-build.log
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: my_disk-${{ matrix.label }}
           path: |
