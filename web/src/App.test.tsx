@@ -27,6 +27,14 @@ vi.mock("@tanstack/react-virtual", () => ({
 
 const invokeMock = vi.mocked(invoke);
 
+const diagnostics = {
+  db: "/tmp/index.db",
+  rulesPath: "/tmp/rules.json",
+  rulesFileExists: true,
+  totalRules: 11,
+  customRules: 1,
+};
+
 const scan: ScanSummary = {
   id: 1,
   root: "/data",
@@ -74,6 +82,8 @@ beforeEach(() => {
         return Promise.resolve([entries[0]]);
       case "largest_dirs":
         return Promise.resolve([entries[1]]);
+      case "diagnostics":
+        return Promise.resolve(diagnostics);
       case "findings":
         return Promise.resolve([finding]);
       case "clean_apply":
@@ -90,7 +100,8 @@ it("renders the scanned folder and the summary from the latest scan", async () =
   // The same entry appears in the folder table and in the side panel.
   expect((await screen.findAllByText("big.bin")).length).toBeGreaterThan(0);
   expect(screen.getAllByText("sub").length).toBeGreaterThan(0);
-  expect(screen.getByText(/#1 · 2 files/)).toBeInTheDocument();
+  expect(screen.getByText("Total size")).toBeInTheDocument();
+  expect(screen.getAllByText("2.0 KB").length).toBeGreaterThan(0);
   expect(invokeMock).toHaveBeenCalledWith("children", { scanId: 1, parent: "/data" });
 });
 
@@ -99,12 +110,12 @@ it("lists cleanup findings and moves one to the trash after confirmation", async
   render(<App />);
 
   await screen.findAllByText("big.bin");
-  await userEvent.click(screen.getByRole("button", { name: "Clean up" }));
+  await userEvent.click(screen.getByRole("button", { name: "Clean" }));
 
   expect(await screen.findByText("User temp folder")).toBeInTheDocument();
   expect(screen.getByText("3 files")).toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+  await userEvent.click(screen.getByRole("button", { name: "Trash" }));
 
   await waitFor(() =>
     expect(invokeMock).toHaveBeenCalledWith(
@@ -121,9 +132,9 @@ it("does not call clean_apply when the confirmation is dismissed", async () => {
   render(<App />);
 
   await screen.findAllByText("big.bin");
-  await userEvent.click(screen.getByRole("button", { name: "Clean up" }));
+  await userEvent.click(screen.getByRole("button", { name: "Clean" }));
   await screen.findByText("User temp folder");
-  await userEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+  await userEvent.click(screen.getByRole("button", { name: "Trash" }));
 
   expect(invokeMock).not.toHaveBeenCalledWith("clean_apply", expect.anything());
 });
