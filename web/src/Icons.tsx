@@ -100,3 +100,13 @@ export function IconSettings(props: Props) {
     </svg>
   );
 }
+
+export function IconExternal(props: Props) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M14 4h6v6" />
+      <path d="M20 4 11 13" />
+      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}

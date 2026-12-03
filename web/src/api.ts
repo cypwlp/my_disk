@@ -26,6 +26,8 @@ export const api = {
   diff: (from: number, to: number, limit = 30) =>
     invoke<DiffReport>("diff", { from, to, limit }),
   findings: (scanId: number) => invoke<Finding[]>("findings", { scanId }),
+  exportCsv: (scanId: number, path: string) =>
+    invoke<number>("export_csv", { scanId, path }),
   diagnostics: () => invoke<Diagnostics>("diagnostics"),
   cleanApply: (args: {
     scanId: number;

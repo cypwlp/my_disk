@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ScannedEntry } from "./types";
 import { formatBytes } from "./Treemap";
-import { IconEmpty, IconFile, IconFolder } from "./Icons";
+import { IconEmpty, IconExternal, IconFile, IconFolder } from "./Icons";
 import type { Translate } from "./i18n";
 
 interface Props {
@@ -10,11 +10,12 @@ interface Props {
   onOpen: (path: string) => void;
   empty: string;
   t: Translate;
+  onReveal?: (path: string) => void;
 }
 
 const ROW_HEIGHT = 34;
 
-export function FileTable({ items, onOpen, empty, t }: Props) {
+export function FileTable({ items, onOpen, empty, t, onReveal }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -59,6 +60,18 @@ export function FileTable({ items, onOpen, empty, t }: Props) {
                   </span>
                   <span className="name">{item.name}</span>
                   <span className="size">{formatBytes(item.size)}</span>
+                  {onReveal ? (
+                    <button
+                      className="row-action"
+                      title={t("reveal")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onReveal(item.path);
+                      }}
+                    >
+                      <IconExternal width={13} height={13} />
+                    </button>
+                  ) : null}
                 </div>
               );
             })}

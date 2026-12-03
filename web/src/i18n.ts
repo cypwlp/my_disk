@@ -33,6 +33,8 @@ const en = {
 
   permanentDelete: "Permanently delete (skips the trash)",
   rulesLabel: "Rules",
+  export: "Export",
+  exportDone: "exported {count} rows",
   rulesLoading: "loading…",
   trash: "Trash",
   delete: "Delete",
@@ -97,6 +99,8 @@ const zhTW: typeof en = {
 
   permanentDelete: "永久刪除（不進回收桶）",
   rulesLabel: "規則",
+  export: "匯出",
+  exportDone: "已匯出 {count} 筆",
   rulesLoading: "載入中…",
   trash: "丟回收桶",
   delete: "刪除",
@@ -161,6 +165,8 @@ const zhCN: typeof en = {
 
   permanentDelete: "永久删除（不进回收站）",
   rulesLabel: "规则",
+  export: "导出",
+  exportDone: "已导出 {count} 条",
   rulesLoading: "加载中…",
   trash: "移到回收站",
   delete: "删除",

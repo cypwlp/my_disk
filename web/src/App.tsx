@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, events } from "./api";
 import { FileTable } from "./FileTable";
@@ -189,6 +189,21 @@ export default function App() {
     }
   };
 
+  const exportCsv = async () => {
+    if (scanId === null) return;
+    try {
+      const target = await save({
+        defaultPath: "mydisk-report.csv",
+        filters: [{ name: "CSV", extensions: ["csv"] }],
+      });
+      if (!target) return;
+      const count = await api.exportCsv(scanId, target);
+      setMessage(t("exportDone", { count }));
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
+
   const reveal = async () => {
     if (!path) return;
     try {
@@ -274,6 +289,9 @@ export default function App() {
         </button>
         <button className="ghost" onClick={() => void api.scanCancel()} disabled={!scanning}>
           {t("cancel")}
+        </button>
+        <button className="ghost" onClick={() => void exportCsv()} disabled={!summary}>
+          {t("export")}
         </button>
 
         <select
@@ -365,6 +383,7 @@ export default function App() {
               onOpen={setPath}
               empty={t("emptyRoot")}
               t={t}
+              onReveal={(target) => void revealItemInDir(target).catch((error) => setMessage(String(error)))}
             />
           </div>
         </section>
@@ -499,6 +518,7 @@ export default function App() {
                 onOpen={setPath}
                 empty={panel === "dirs" ? t("emptyFolders") : t("emptyFiles")}
                 t={t}
+                onReveal={(target) => void revealItemInDir(target).catch((error) => setMessage(String(error)))}
               />
             )}
           </div>

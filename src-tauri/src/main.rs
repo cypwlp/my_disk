@@ -353,6 +353,31 @@ fn clean_apply(
 }
 
 #[tauri::command]
+fn export_csv(state: State<'_, AppState>, scan_id: i64, path: String) -> Result<usize, String> {
+    let index = open_index(state.inner())?;
+    let files = index
+        .top_files(scan_id, 10_000)
+        .map_err(|error| error.to_string())?;
+
+    let mut output = String::from("path,size,kind,mtime
+");
+    for entry in &files {
+        let escaped = entry.path.to_string_lossy().replace('"', "\"\"");
+        output.push_str(&format!(
+            "\"{}\",{},{},{}
+",
+            escaped,
+            entry.size,
+            entry.kind.as_str(),
+            entry.mtime.unwrap_or(0)
+        ));
+    }
+
+    std::fs::write(&path, output).map_err(|error| error.to_string())?;
+    Ok(files.len())
+}
+
+#[tauri::command]
 fn diff(
     state: State<'_, AppState>,
     from: i64,
@@ -381,6 +406,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             children,
             diff,
             diagnostics,
+            export_csv,
             findings,
             clean_preview,
             clean_apply
