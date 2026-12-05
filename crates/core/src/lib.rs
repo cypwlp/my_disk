@@ -5,6 +5,7 @@
 
 pub mod clean;
 pub mod diff;
+pub mod dupes;
 pub mod guard;
 pub mod index;
 pub mod models;
@@ -15,8 +16,12 @@ pub use clean::{
     apply, deleter_for, plan, trash_delete, CleanItem, CleanReport, DeleteMode, SkippedItem,
 };
 pub use diff::{DiffReport, EntryChange};
+pub use dupes::{
+    find_duplicates, DuplicateFile, DuplicateGroup, DuplicateOptions, DuplicateReport, DupesError,
+    DEFAULT_MIN_SIZE,
+};
 pub use guard::{ensure_within, forbidden_reason, has_parent_escape, normalize, GuardError};
-pub use index::{Index, IndexError};
+pub use index::{Index, IndexError, SizeBucket};
 pub use models::{
     EntryKind, ScanOptions, ScanOutcome, ScanProgress, ScanStatus, ScanStats, ScanSummary,
     ScannedEntry, SkippedPath,

@@ -17,13 +17,14 @@ import { LANGUAGES, detectLang, translator, type Lang, type Translate } from "./
 import type {
   Diagnostics,
   DiffReport,
+  DuplicateReport,
   Finding,
   ScanProgress,
   ScanSummary,
   ScannedEntry,
 } from "./types";
 
-type Panel = "largest" | "dirs" | "changes" | "clean";
+type Panel = "largest" | "dirs" | "changes" | "clean" | "dupes";
 type Theme = "system" | "light" | "dark";
 
 export default function App() {
@@ -48,6 +49,9 @@ export default function App() {
   const [panelEntries, setPanelEntries] = useState<ScannedEntry[]>([]);
   const [diff, setDiff] = useState<DiffReport | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
+  const [dupes, setDupes] = useState<DuplicateReport | null>(null);
+  const [dupesBusy, setDupesBusy] = useState(false);
+  const [dupesMinSize, setDupesMinSize] = useState(1024 * 1024);
   const [permanent, setPermanent] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
@@ -120,7 +124,9 @@ export default function App() {
     if (scanId === null) return;
     void api.summary(scanId).then(setSummary);
 
-    if (panel === "largest") {
+    if (panel === "dupes") {
+      setDupes(null);
+    } else if (panel === "largest") {
       void api.topFiles(scanId).then(setPanelEntries);
     } else if (panel === "dirs") {
       void api.largestDirs(scanId).then(setPanelEntries);
@@ -405,13 +411,97 @@ export default function App() {
             >
               {t("tabChanges")}
             </button>
+            <button className={panel === "dupes" ? "active" : ""} onClick={() => setPanel("dupes")}>
+              {t("tabDuplicates")}
+            </button>
             <button className={panel === "clean" ? "active" : ""} onClick={() => setPanel("clean")}>
               {t("tabClean")}
             </button>
           </div>
 
           <div className="side-body">
-            {panel === "clean" ? (
+            {panel === "dupes" ? (
+              <div className="dupes">
+                <div className="dupes-toolbar">
+                  <label>
+                    {t("minSize")}
+                    <select
+                      value={dupesMinSize}
+                      onChange={(event) => setDupesMinSize(Number(event.target.value))}
+                    >
+                      <option value={1024}>1 KB</option>
+                      <option value={1024 * 1024}>1 MB</option>
+                      <option value={10 * 1024 * 1024}>10 MB</option>
+                      <option value={100 * 1024 * 1024}>100 MB</option>
+                    </select>
+                  </label>
+                  <button
+                    className="primary"
+                    disabled={dupesBusy || scanId === null}
+                    onClick={() => {
+                      if (scanId === null) return;
+                      setDupesBusy(true);
+                      api
+                        .duplicates(scanId, dupesMinSize)
+                        .then(setDupes)
+                        .catch((error) => setMessage(String(error)))
+                        .finally(() => setDupesBusy(false));
+                    }}
+                  >
+                    {dupesBusy ? t("scanning") : t("scanDuplicates")}
+                  </button>
+                </div>
+
+                {dupes ? (
+                  <>
+                    <div className="hint">
+                      {t("duplicatesSummary", {
+                        groups: dupes.groups.length,
+                        files: dupes.groups.reduce((sum, group) => sum + group.files.length, 0),
+                        size: formatBytes(dupes.wastedBytes),
+                      })}
+                      {dupes.truncated ? ` · ${t("duplicatesTruncated")}` : ""}
+                    </div>
+
+                    {dupes.groups.length === 0 ? (
+                      <div className="empty">{t("duplicatesEmpty")}</div>
+                    ) : (
+                      <ul className="dupe-groups">
+                        {dupes.groups.map((group) => (
+                          <li key={group.hash}>
+                            <header>
+                              <strong>{formatBytes(group.size)}</strong>
+                              <span className="muted">× {group.files.length}</span>
+                              <span className="chip">{t("frees", { size: formatBytes(group.wastedBytes) })}</span>
+                            </header>
+                            <ul>
+                              {group.files.map((file) => (
+                                <li key={file.path}>
+                                  <span className="path" title={file.path}>
+                                    {file.path}
+                                  </span>
+                                  <button
+                                    className="ghost small"
+                                    title={t("reveal")}
+                                    onClick={() =>
+                                      void revealItemInDir(file.path).catch((error) =>
+                                        setMessage(String(error)),
+                                      )
+                                    }
+                                  >
+                                    {t("revealShort")}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                ) : null}
+              </div>
+            ) : panel === "clean" ? (
               <div className="clean">
                 <div className="clean-options">
                   <label className="permanent-toggle">

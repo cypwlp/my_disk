@@ -1,4 +1,12 @@
 const en = {
+  frees: "frees {size}",
+  revealShort: "Show",
+  tabDuplicates: "Duplicates",
+  scanDuplicates: "Find duplicates",
+  duplicatesEmpty: "No duplicates found at this size.",
+  duplicatesSummary: "{groups} groups · {files} files · {size} reclaimable",
+  duplicatesTruncated: "Showing the first groups only.",
+  minSize: "Minimum size",
   tagline: "disk usage",
   pathPlaceholder: "Folder to scan, e.g. C:\\Users",
   browse: "Browse",
@@ -65,6 +73,14 @@ const en = {
 };
 
 const zhTW: typeof en = {
+  frees: "可省 {size}",
+  revealShort: "顯示",
+  tabDuplicates: "重複",
+  scanDuplicates: "找出重複檔案",
+  duplicatesEmpty: "這個大小以上沒有重複檔案。",
+  duplicatesSummary: "{groups} 組 · {files} 個檔案 · 可釋放 {size}",
+  duplicatesTruncated: "只顯示前幾組。",
+  minSize: "最小大小",
   tagline: "磁碟用量",
   pathPlaceholder: "要掃描的資料夾，例如 C:\\Users",
   browse: "瀏覽",
@@ -131,6 +147,14 @@ const zhTW: typeof en = {
 };
 
 const zhCN: typeof en = {
+  frees: "可省 {size}",
+  revealShort: "显示",
+  tabDuplicates: "重复",
+  scanDuplicates: "找出重复文件",
+  duplicatesEmpty: "这个大小以上没有重复文件。",
+  duplicatesSummary: "{groups} 组 · {files} 个文件 · 可释放 {size}",
+  duplicatesTruncated: "只显示前几组。",
+  minSize: "最小大小",
   tagline: "磁盘用量",
   pathPlaceholder: "要扫描的文件夹，例如 C:\\Users",
   browse: "浏览",

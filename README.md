@@ -6,7 +6,7 @@
 
 ```
 crates/core/     掃描器（平行、可取消）、SQLite 索引、快照差異、路徑守門
-crates/cli/      無 GUI 的 scan / top / dirs / diff / summary
+crates/cli/      無 GUI 的 scan / top / dirs / diff / dupes / summary
 src-tauri/       Tauri 2 桌面殼：command → core、scan://progress 事件
 web/             React 19 + TS：Canvas Treemap + TanStack Virtual 表格 + 差異面板
 ```
@@ -20,6 +20,9 @@ mydisk-cli.exe scan  D:\Projects --db index.db
 mydisk-cli.exe top   --db index.db --limit 20      # 最大的檔案
 mydisk-cli.exe dirs  --db index.db --limit 20      # 最大的目錄
 mydisk-cli.exe summary --db index.db
+
+# 重複檔案：先比大小，再比 64 KiB 前綴，最後才算整檔 blake3
+mydisk-cli.exe dupes --db index.db --min-size 1048576
 
 # 再掃一次之後：這週長大了多少
 mydisk-cli.exe diff --db index.db
@@ -35,6 +38,8 @@ mydisk-cli.exe diff --db index.db
 - **不跟隨 symlink**：避免無限迴圈與跨卷逃逸。
 - **路徑守門**：`guard::forbidden_reason` + `guard::ensure_within`（canonicalize 後再檢），未來刪除前會再檢查一次。
 - **差異用 merge join**：兩份快照按路徑順序合併，記憶體不隨檔案數成長；只保留各類別前 N 名。
+- **重複檔案三段過濾**：同大小分組 → 前 64 KiB hash → 整檔 blake3（串流，不吃記憶體）。
+  只有真的可能是重複的檔案才會被完整讀一遍；桌面版與 CLI 共用同一份 `dupes` 實作。
 
 ## 驗證
 

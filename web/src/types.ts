@@ -89,3 +89,23 @@ export interface Diagnostics {
   totalRules: number;
   customRules: number;
 }
+
+export interface DuplicateFile {
+  path: string;
+  modified: number | null;
+}
+
+export interface DuplicateGroup {
+  size: number;
+  hash: string;
+  files: DuplicateFile[];
+  wastedBytes: number;
+}
+
+export interface DuplicateReport {
+  groups: DuplicateGroup[];
+  candidateFiles: number;
+  hashedFull: number;
+  wastedBytes: number;
+  truncated: boolean;
+}

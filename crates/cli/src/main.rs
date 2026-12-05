@@ -22,6 +22,7 @@ fn main() -> ExitCode {
         "dirs" => cmd_dirs(&args[1..]),
         "diff" => cmd_diff(&args[1..]),
         "clean" => cmd_clean(&args[1..]),
+        "dupes" => cmd_dupes(&args[1..]),
         "summary" => cmd_summary(&args[1..]),
         other => Err(format!("unknown command: {other}")),
     };
@@ -471,6 +472,64 @@ fn print_rows(title: &str, rows: &[ScannedEntry]) {
             row.path.display()
         );
     }
+}
+
+fn cmd_dupes(args: &[String]) -> Result<(), String> {
+    let parsed = parse_args(args)?;
+    let index = Index::open(&parsed.db()).map_err(|err| err.to_string())?;
+    let scan_id = parsed.scan_id(&index)?;
+
+    let min_size = parsed
+        .flag("min-size")
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| format!("invalid --min-size value: {value}"))
+        })
+        .transpose()?
+        .unwrap_or(mydisk_core::DEFAULT_MIN_SIZE);
+
+    let report = mydisk_core::find_duplicates(
+        &index,
+        scan_id,
+        &mydisk_core::DuplicateOptions {
+            min_size,
+            max_groups: parsed.limit(),
+            ..mydisk_core::DuplicateOptions::default()
+        },
+    )
+    .map_err(|err| err.to_string())?;
+
+    println!(
+        "scan #{scan_id} — duplicate files ({} groups, {} reclaimable)",
+        report.groups.len(),
+        human(report.wasted_bytes)
+    );
+
+    if report.groups.is_empty() {
+        println!("  none at or above {min_size} bytes");
+        return Ok(());
+    }
+
+    for (position, group) in report.groups.iter().enumerate() {
+        println!(
+            "{:>3}. {:>10} x {}  blake3 {}  (frees {})",
+            position + 1,
+            human(group.size),
+            group.files.len(),
+            &group.hash[..12.min(group.hash.len())],
+            human(group.wasted_bytes)
+        );
+        for file in &group.files {
+            println!("       {}", file.path);
+        }
+    }
+
+    if report.truncated {
+        println!("  (truncated - lower --min-size or raise --limit for more)");
+    }
+
+    Ok(())
 }
 
 fn human(bytes: u64) -> String {

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  DuplicateReport,
   CleanReport,
   DiffReport,
   Diagnostics,
@@ -25,6 +26,8 @@ export const api = {
     invoke<ScannedEntry[]>("children", { scanId, parent }),
   diff: (from: number, to: number, limit = 30) =>
     invoke<DiffReport>("diff", { from, to, limit }),
+  duplicates: (scanId: number, minSize: number, limit = 200) =>
+    invoke<DuplicateReport>("duplicates", { scanId, minSize, limit }),
   findings: (scanId: number) => invoke<Finding[]>("findings", { scanId }),
   exportCsv: (scanId: number, path: string) =>
     invoke<number>("export_csv", { scanId, path }),

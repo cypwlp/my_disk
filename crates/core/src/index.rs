@@ -19,6 +19,13 @@ pub enum IndexError {
     Io(#[from] std::io::Error),
 }
 
+/// Index entries sharing one size; the duplicate finder's first pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SizeBucket {
+    pub size: u64,
+    pub files: Vec<ScannedEntry>,
+}
+
 pub struct Index {
     conn: Connection,
     in_bulk: bool,
@@ -302,6 +309,55 @@ impl Index {
         report.top_grew = grew.into_sorted();
         report.top_shrank = shrank.into_sorted();
         Ok(report)
+    }
+
+    /// Files whose size appears more than once, grouped by size. Sizes are
+    /// ordered by duplicated bytes so the biggest wins show up first.
+    pub fn duplicate_candidates(
+        &self,
+        scan_id: i64,
+        min_size: u64,
+    ) -> Result<Vec<SizeBucket>, IndexError> {
+        let mut statement = self.conn.prepare(
+            "SELECT size, path, parent, name, kind, mtime
+               FROM entry
+              WHERE scan_id = ?1 AND kind = 'file' AND size >= ?2
+                AND size IN (
+                    SELECT size FROM entry
+                     WHERE scan_id = ?1 AND kind = 'file' AND size >= ?2
+                     GROUP BY size HAVING COUNT(*) > 1
+                )
+              ORDER BY size DESC, path ASC",
+        )?;
+
+        let rows = statement.query_map(params![scan_id, min_size as i64], |row| {
+            let size: i64 = row.get(0)?;
+            Ok((
+                size,
+                ScannedEntry {
+                    path: PathBuf::from(row.get::<_, String>(1)?),
+                    parent: PathBuf::from(row.get::<_, String>(2)?),
+                    name: row.get(3)?,
+                    kind: EntryKind::File,
+                    size: size as u64,
+                    mtime: row.get(5)?,
+                },
+            ))
+        })?;
+
+        let mut buckets: Vec<SizeBucket> = Vec::new();
+        for row in rows {
+            let (size, entry) = row?;
+            match buckets.last_mut() {
+                Some(bucket) if bucket.size == size as u64 => bucket.files.push(entry),
+                _ => buckets.push(SizeBucket {
+                    size: size as u64,
+                    files: vec![entry],
+                }),
+            }
+        }
+
+        Ok(buckets)
     }
 
     pub fn top_files(&self, scan_id: i64, limit: usize) -> Result<Vec<ScannedEntry>, IndexError> {

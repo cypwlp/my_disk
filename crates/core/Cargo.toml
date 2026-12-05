@@ -13,3 +13,4 @@ thiserror = { workspace = true }
 jwalk = { workspace = true }
 rusqlite = { workspace = true }
 trash = "5"
+blake3 = "1"

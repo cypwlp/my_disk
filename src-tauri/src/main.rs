@@ -239,6 +239,23 @@ fn largest_dirs(
 }
 
 #[tauri::command]
+fn duplicates(
+    state: State<'_, AppState>,
+    scan_id: i64,
+    min_size: Option<u64>,
+    limit: Option<usize>,
+) -> Result<mydisk_core::DuplicateReport, String> {
+    let options = mydisk_core::DuplicateOptions {
+        min_size: min_size.unwrap_or(mydisk_core::DEFAULT_MIN_SIZE),
+        max_groups: limit.unwrap_or(200),
+        ..mydisk_core::DuplicateOptions::default()
+    };
+
+    mydisk_core::find_duplicates(&open_index(state.inner())?, scan_id, &options)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn children(
     state: State<'_, AppState>,
     scan_id: i64,
@@ -404,6 +421,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             top_files,
             largest_dirs,
             children,
+            duplicates,
             diff,
             diagnostics,
             export_csv,
