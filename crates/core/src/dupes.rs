@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clean::CleanItem;
 use crate::index::{Index, IndexError};
 use crate::models::ScannedEntry;
 
@@ -221,4 +222,82 @@ pub fn seek_start(path: &Path) -> Option<()> {
     let mut file = File::open(path).ok()?;
     file.seek(SeekFrom::Start(0)).ok()?;
     Some(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeepStrategy {
+    /// Keep the file that was written first (a backup usually has the later mtime).
+    Oldest,
+    /// Keep the most recently written copy.
+    Newest,
+    /// Keep the copy with the shortest path, which tends to be the "original".
+    ShortestPath,
+}
+
+impl KeepStrategy {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_lowercase().as_str() {
+            "oldest" => Some(Self::Oldest),
+            "newest" => Some(Self::Newest),
+            "shortest" | "shortest-path" => Some(Self::ShortestPath),
+            _ => None,
+        }
+    }
+}
+
+/// The outcome of applying a keep strategy: what stays and what would be removed.
+#[derive(Debug, Clone, Default)]
+pub struct DuplicatePlan {
+    pub keep: Vec<std::path::PathBuf>,
+    pub items: Vec<CleanItem>,
+    pub bytes: u64,
+    pub groups: usize,
+}
+
+/// Picks one copy per group and returns the rest as clean items, ready for the
+/// audited `clean::apply` path (trash by default).
+pub fn plan_cleanup(report: &DuplicateReport, keep: KeepStrategy) -> DuplicatePlan {
+    let mut plan = DuplicatePlan::default();
+
+    for group in &report.groups {
+        if group.files.len() < 2 {
+            continue;
+        }
+
+        let mut files: Vec<&DuplicateFile> = group.files.iter().collect();
+        files.sort_by(|left, right| match keep {
+            KeepStrategy::Oldest => left
+                .modified
+                .unwrap_or(i64::MAX)
+                .cmp(&right.modified.unwrap_or(i64::MAX))
+                .then_with(|| left.path.cmp(&right.path)),
+            KeepStrategy::Newest => right
+                .modified
+                .unwrap_or(i64::MIN)
+                .cmp(&left.modified.unwrap_or(i64::MIN))
+                .then_with(|| left.path.cmp(&right.path)),
+            KeepStrategy::ShortestPath => left
+                .path
+                .len()
+                .cmp(&right.path.len())
+                .then_with(|| left.path.cmp(&right.path)),
+        });
+
+        let (winner, losers) = files.split_first().expect("group has at least two files");
+        plan.keep.push(std::path::PathBuf::from(&winner.path));
+        plan.groups += 1;
+
+        for file in losers {
+            plan.items.push(CleanItem {
+                path: std::path::PathBuf::from(&file.path),
+                bytes: group.size,
+            });
+            plan.bytes += group.size;
+        }
+    }
+
+    // Deterministic order makes the dry-run diff easy to read.
+    plan.items.sort_by(|left, right| left.path.cmp(&right.path));
+    plan
 }

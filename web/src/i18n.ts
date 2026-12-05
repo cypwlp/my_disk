@@ -1,4 +1,11 @@
 const en = {
+  keepStrategy: "Keep",
+  keepOldest: "Oldest copy",
+  keepNewest: "Newest copy",
+  keepShortest: "Shortest path",
+  cleanDuplicates: "Remove duplicates",
+  cleanDuplicatesConfirm: "Remove {files} files ({size}) and keep {kept} copies? They go to the recycle bin.",
+  cleanDuplicatesDone: "Moved {files} files ({size}) to the recycle bin.",
   frees: "frees {size}",
   revealShort: "Show",
   tabDuplicates: "Duplicates",
@@ -73,6 +80,13 @@ const en = {
 };
 
 const zhTW: typeof en = {
+  keepStrategy: "保留",
+  keepOldest: "最舊的一份",
+  keepNewest: "最新的一份",
+  keepShortest: "路徑最短的",
+  cleanDuplicates: "清理重複",
+  cleanDuplicatesConfirm: "移除 {files} 個檔案（{size}），保留 {kept} 份？會移到回收桶。",
+  cleanDuplicatesDone: "已把 {files} 個檔案（{size}）移到回收桶。",
   frees: "可省 {size}",
   revealShort: "顯示",
   tabDuplicates: "重複",
@@ -147,6 +161,13 @@ const zhTW: typeof en = {
 };
 
 const zhCN: typeof en = {
+  keepStrategy: "保留",
+  keepOldest: "最旧的一份",
+  keepNewest: "最新的一份",
+  keepShortest: "路径最短的",
+  cleanDuplicates: "清理重复",
+  cleanDuplicatesConfirm: "移除 {files} 个文件（{size}），保留 {kept} 份？会移到回收站。",
+  cleanDuplicatesDone: "已把 {files} 个文件（{size}）移到回收站。",
   frees: "可省 {size}",
   revealShort: "显示",
   tabDuplicates: "重复",

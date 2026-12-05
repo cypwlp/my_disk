@@ -52,6 +52,7 @@ export default function App() {
   const [dupes, setDupes] = useState<DuplicateReport | null>(null);
   const [dupesBusy, setDupesBusy] = useState(false);
   const [dupesMinSize, setDupesMinSize] = useState(1024 * 1024);
+  const [dupesKeep, setDupesKeep] = useState("oldest");
   const [permanent, setPermanent] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
@@ -435,6 +436,14 @@ export default function App() {
                       <option value={100 * 1024 * 1024}>100 MB</option>
                     </select>
                   </label>
+                  <label>
+                    {t("keepStrategy")}
+                    <select value={dupesKeep} onChange={(event) => setDupesKeep(event.target.value)}>
+                      <option value="oldest">{t("keepOldest")}</option>
+                      <option value="newest">{t("keepNewest")}</option>
+                      <option value="shortest">{t("keepShortest")}</option>
+                    </select>
+                  </label>
                   <button
                     className="primary"
                     disabled={dupesBusy || scanId === null}
@@ -449,6 +458,51 @@ export default function App() {
                     }}
                   >
                     {dupesBusy ? t("scanning") : t("scanDuplicates")}
+                  </button>
+                  <button
+                    className="danger"
+                    disabled={dupesBusy || scanId === null || !dupes || dupes.groups.length === 0}
+                    onClick={() => {
+                      if (scanId === null || !dupes) return;
+                      setDupesBusy(true);
+                      api
+                        .dupesClean(scanId, dupesMinSize, dupesKeep, true)
+                        .then((preview) => {
+                          const removed = preview.deletedFiles;
+                          const kept = dupes.groups.length;
+                          if (removed === 0) {
+                            setMessage(t("duplicatesEmpty"));
+                            return;
+                          }
+                          if (
+                            !window.confirm(
+                              t("cleanDuplicatesConfirm", {
+                                files: removed,
+                                size: formatBytes(preview.deletedBytes),
+                                kept,
+                              }),
+                            )
+                          ) {
+                            return;
+                          }
+                          return api
+                            .dupesClean(scanId, dupesMinSize, dupesKeep, false)
+                            .then((report) => {
+                              setMessage(
+                                t("cleanDuplicatesDone", {
+                                  files: report.deletedFiles,
+                                  size: formatBytes(report.deletedBytes),
+                                }),
+                              );
+                              setPanel("dupes");
+                              setDupes(null);
+                            });
+                        })
+                        .catch((error) => setMessage(String(error)))
+                        .finally(() => setDupesBusy(false));
+                    }}
+                  >
+                    {t("cleanDuplicates")}
                   </button>
                 </div>
 

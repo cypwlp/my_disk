@@ -24,6 +24,10 @@ mydisk-cli.exe summary --db index.db
 # 重複檔案：先比大小，再比 64 KiB 前綴，最後才算整檔 blake3
 mydisk-cli.exe dupes --db index.db --min-size 1048576
 
+# 每組留一份，其餘移到回收桶（預設 dry-run，看清單後加 --apply）
+mydisk-cli.exe dupes --db index.db --min-size 1048576 --keep oldest
+mydisk-cli.exe dupes --db index.db --min-size 1048576 --keep oldest --apply
+
 # 再掃一次之後：這週長大了多少
 mydisk-cli.exe diff --db index.db
 ```

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use mydisk_core::dupes::{plan_cleanup, KeepStrategy};
 use mydisk_core::{scan, Cancel, Index, ScanOptions, ScanStatus, ScannedEntry};
 
 const DEFAULT_DB: &str = "mydisk.db";
@@ -476,7 +477,7 @@ fn print_rows(title: &str, rows: &[ScannedEntry]) {
 
 fn cmd_dupes(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
-    let index = Index::open(&parsed.db()).map_err(|err| err.to_string())?;
+    let mut index = Index::open(&parsed.db()).map_err(|err| err.to_string())?;
     let scan_id = parsed.scan_id(&index)?;
 
     let min_size = parsed
@@ -528,6 +529,76 @@ fn cmd_dupes(args: &[String]) -> Result<(), String> {
     if report.truncated {
         println!("  (truncated - lower --min-size or raise --limit for more)");
     }
+
+    let keep = KeepStrategy::parse(parsed.flag("keep").unwrap_or("oldest"))
+        .ok_or_else(|| "invalid --keep value (oldest|newest|shortest)".to_string())?;
+    let plan = plan_cleanup(&report, keep);
+    let apply = parsed.switch("apply");
+
+    println!(
+        "
+keep strategy: {keep:?} - {} files would be removed ({}), {} kept",
+        plan.items.len(),
+        human(plan.bytes),
+        plan.keep.len()
+    );
+
+    if !apply {
+        for item in plan.items.iter().take(parsed.limit()) {
+            println!("  would remove {}", item.path.display());
+        }
+        println!("dry-run only - add --apply to move them to the recycle bin");
+        return Ok(());
+    }
+
+    let mode = if parsed.switch("permanent") {
+        if !parsed.switch("confirm-permanent") {
+            return Err("--permanent also requires --confirm-permanent".to_string());
+        }
+        mydisk_core::DeleteMode::Permanent
+    } else {
+        mydisk_core::DeleteMode::Trash
+    };
+
+    let root = index
+        .summary(scan_id)
+        .map_err(|err| err.to_string())?
+        .map(|summary| summary.root)
+        .unwrap_or_default();
+
+    let root_label = root.to_string_lossy().into_owned();
+    let outcome = mydisk_core::apply(
+        Path::new(&root_label),
+        &plan.items,
+        false,
+        mydisk_core::deleter_for(mode),
+    );
+
+    index
+        .write_audit(
+            "dupes.apply",
+            &root_label,
+            outcome.deleted_bytes,
+            false,
+            if outcome.skipped.is_empty() { "ok" } else { "partial" },
+            &format!(
+                "keep={keep:?}, {} files, {} skipped, mode={mode:?}",
+                outcome.deleted_files,
+                outcome.skipped.len()
+            ),
+        )
+        .map_err(|err| err.to_string())?;
+
+    println!(
+        "{} · {} files · {} · {} skipped",
+        match mode {
+            mydisk_core::DeleteMode::Permanent => "permanently deleted",
+            mydisk_core::DeleteMode::Trash => "moved to trash",
+        },
+        outcome.deleted_files,
+        human(outcome.deleted_bytes),
+        outcome.skipped.len()
+    );
 
     Ok(())
 }

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mydisk_core::dupes::{find_duplicates, hash_full, DuplicateOptions, DEFAULT_MIN_SIZE};
+use mydisk_core::dupes::{find_duplicates, hash_full, plan_cleanup, DuplicateOptions, KeepStrategy, DEFAULT_MIN_SIZE};
 use mydisk_core::{scan, Cancel, Index, ScanOptions, ScanStatus};
 
 struct TempTree {
@@ -161,4 +161,85 @@ fn hashing_a_missing_file_returns_none_instead_of_panicking() {
 #[test]
 fn default_min_size_is_a_kilobyte() {
     assert_eq!(DEFAULT_MIN_SIZE, 1024);
+}
+
+#[test]
+fn plan_cleanup_keeps_one_copy_per_group() {
+    let tree = TempTree::new("plan");
+    let content = payload(4096, b'p');
+    let older = tree.bytes("originals/one.bin", &content);
+    let middle = tree.bytes("copies/two.bin", &content);
+    let newer = tree.bytes("copies/three.bin", &content);
+
+    // Distinct mtimes so Oldest/Newest are unambiguous.
+    let now = SystemTime::now();
+    for (path, age) in [(&older, 300u64), (&middle, 200), (&newer, 100)] {
+        let stamp = now - std::time::Duration::from_secs(age);
+        let stamp = stamp.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(stamp as u64))
+            .unwrap();
+    }
+
+    let (index, scan_id) = index_tree(&tree);
+    let report = find_duplicates(&index, scan_id, &DuplicateOptions::default()).unwrap();
+    assert_eq!(report.groups.len(), 1);
+
+    let oldest = plan_cleanup(&report, KeepStrategy::Oldest);
+    assert_eq!(oldest.keep, vec![older.clone()]);
+    assert_eq!(oldest.items.len(), 2);
+    assert_eq!(oldest.bytes, 8192);
+    assert_eq!(oldest.groups, 1);
+
+    let newest = plan_cleanup(&report, KeepStrategy::Newest);
+    assert_eq!(newest.keep, vec![newer.clone()]);
+
+    let shortest = plan_cleanup(&report, KeepStrategy::ShortestPath);
+    assert_eq!(shortest.keep.len(), 1);
+    assert!(shortest.items.len() == 2);
+
+    // Every loser is exactly one of the other two files.
+    let losers: Vec<&std::path::PathBuf> = oldest.items.iter().map(|item| &item.path).collect();
+    assert!(losers.contains(&&middle));
+    assert!(losers.contains(&&newer));
+}
+
+#[test]
+fn keep_strategy_parses_the_cli_values() {
+    assert_eq!(KeepStrategy::parse("oldest"), Some(KeepStrategy::Oldest));
+    assert_eq!(KeepStrategy::parse("NEWEST"), Some(KeepStrategy::Newest));
+    assert_eq!(KeepStrategy::parse("shortest"), Some(KeepStrategy::ShortestPath));
+    assert_eq!(KeepStrategy::parse("whatever"), None);
+}
+
+#[test]
+fn cleanup_plan_feeds_the_audited_apply_path() {
+    let tree = TempTree::new("apply");
+    let content = payload(2048, b'k');
+    let keep = tree.bytes("keep/one.bin", &content);
+    let drop_a = tree.bytes("xlong/two.bin", &content);
+    let drop_b = tree.bytes("ylong/three.bin", &content);
+
+    let (index, scan_id) = index_tree(&tree);
+    let report = find_duplicates(&index, scan_id, &DuplicateOptions::default()).unwrap();
+
+    // Shortest path wins: "keep/one.bin" is the shortest of the three.
+    let plan = plan_cleanup(&report, KeepStrategy::ShortestPath);
+    assert_eq!(plan.keep, vec![keep.clone()]);
+
+    let mut touched: Vec<PathBuf> = Vec::new();
+    let outcome = mydisk_core::apply(tree.path(), &plan.items, false, |path| {
+        touched.push(path.to_path_buf());
+        Ok(())
+    });
+
+    assert_eq!(outcome.deleted_files, 2);
+    assert_eq!(outcome.deleted_bytes, 4096);
+    assert!(outcome.skipped.is_empty());
+
+    touched.sort();
+    let mut expected = vec![drop_a, drop_b];
+    expected.sort();
+    assert_eq!(touched, expected, "the kept copy must never be handed to the deleter");
+    assert!(keep.exists(), "plan_cleanup must not touch the filesystem");
 }

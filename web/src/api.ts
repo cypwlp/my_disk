@@ -28,6 +28,8 @@ export const api = {
     invoke<DiffReport>("diff", { from, to, limit }),
   duplicates: (scanId: number, minSize: number, limit = 200) =>
     invoke<DuplicateReport>("duplicates", { scanId, minSize, limit }),
+  dupesClean: (scanId: number, minSize: number, keep: string, dryRun: boolean) =>
+    invoke<CleanReport>("dupes_clean", { scanId, minSize, keep, dryRun }),
   findings: (scanId: number) => invoke<Finding[]>("findings", { scanId }),
   exportCsv: (scanId: number, path: string) =>
     invoke<number>("export_csv", { scanId, path }),

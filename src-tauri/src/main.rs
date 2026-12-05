@@ -256,6 +256,60 @@ fn duplicates(
 }
 
 #[tauri::command]
+fn dupes_clean(
+    state: State<'_, AppState>,
+    scan_id: i64,
+    min_size: Option<u64>,
+    keep: Option<String>,
+    dry_run: Option<bool>,
+) -> Result<mydisk_core::CleanReport, String> {
+    let keep = mydisk_core::KeepStrategy::parse(keep.as_deref().unwrap_or("oldest"))
+        .ok_or_else(|| "unknown keep strategy".to_string())?;
+    let dry_run = dry_run.unwrap_or(true);
+
+    let mut index = open_index(state.inner())?;
+    let options = mydisk_core::DuplicateOptions {
+        min_size: min_size.unwrap_or(mydisk_core::DEFAULT_MIN_SIZE),
+        ..mydisk_core::DuplicateOptions::default()
+    };
+    let report = mydisk_core::find_duplicates(&index, scan_id, &options)
+        .map_err(|error| error.to_string())?;
+    let plan = mydisk_core::plan_cleanup(&report, keep);
+
+    let root = index
+        .summary(scan_id)
+        .map_err(|error| error.to_string())?
+        .map(|summary| summary.root)
+        .unwrap_or_default();
+
+    let outcome = mydisk_core::apply(
+        &root,
+        &plan.items,
+        dry_run,
+        mydisk_core::deleter_for(mydisk_core::DeleteMode::Trash),
+    );
+
+    let root_label = root.to_string_lossy().into_owned();
+    index
+        .write_audit(
+            if dry_run { "dupes.dry-run" } else { "dupes.apply" },
+            &root_label,
+            outcome.deleted_bytes,
+            dry_run,
+            if outcome.skipped.is_empty() { "ok" } else { "partial" },
+            &format!(
+                "keep={keep:?}, {} files, {} kept, {} skipped",
+                outcome.deleted_files,
+                plan.keep.len(),
+                outcome.skipped.len()
+            ),
+        )
+        .map_err(|error| error.to_string())?;
+
+    Ok(outcome)
+}
+
+#[tauri::command]
 fn children(
     state: State<'_, AppState>,
     scan_id: i64,
@@ -422,6 +476,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             largest_dirs,
             children,
             duplicates,
+            dupes_clean,
             diff,
             diagnostics,
             export_csv,
