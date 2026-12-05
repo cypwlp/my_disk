@@ -21,6 +21,30 @@ const PREFIX_BYTES: u64 = 64 * 1024;
 /// thousands of 3-byte files is pure overhead).
 pub const DEFAULT_MIN_SIZE: u64 = 1024;
 
+/// Dependency, VCS and build directories: their files are usually identical by
+/// design (copied modules, caches), so grouping them only adds noise.
+pub const DEFAULT_EXCLUDES: &[&str] = &[
+    "node_modules",
+    ".git",
+    ".svn",
+    ".hg",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".cache",
+    ".gradle",
+    ".idea",
+];
+
+pub fn default_excludes() -> Vec<String> {
+    DEFAULT_EXCLUDES.iter().map(|name| (*name).to_string()).collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateFile {
@@ -54,6 +78,9 @@ pub struct DuplicateOptions {
     pub min_size: u64,
     pub max_files: usize,
     pub max_groups: usize,
+    /// Directory names skipped entirely, matched at any depth. Empty means
+    /// "look everywhere", which is what `--no-default-excludes` asks for.
+    pub exclude: Vec<String>,
 }
 
 impl Default for DuplicateOptions {
@@ -62,6 +89,7 @@ impl Default for DuplicateOptions {
             min_size: DEFAULT_MIN_SIZE,
             max_files: 20_000,
             max_groups: 200,
+            exclude: default_excludes(),
         }
     }
 }
@@ -83,7 +111,7 @@ pub fn find_duplicates(
     scan_id: i64,
     options: &DuplicateOptions,
 ) -> Result<DuplicateReport, DupesError> {
-    let candidates = index.duplicate_candidates(scan_id, options.min_size)?;
+    let candidates = index.duplicate_candidates(scan_id, options.min_size, &options.exclude)?;
     let candidate_files: usize = candidates.iter().map(|bucket| bucket.files.len()).sum();
     let truncated = candidate_files > options.max_files;
 

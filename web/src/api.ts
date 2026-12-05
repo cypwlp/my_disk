@@ -26,8 +26,8 @@ export const api = {
     invoke<ScannedEntry[]>("children", { scanId, parent }),
   diff: (from: number, to: number, limit = 30) =>
     invoke<DiffReport>("diff", { from, to, limit }),
-  duplicates: (scanId: number, minSize: number, limit = 200) =>
-    invoke<DuplicateReport>("duplicates", { scanId, minSize, limit }),
+  duplicates: (scanId: number, minSize: number, includeCaches: boolean, limit = 200) =>
+    invoke<DuplicateReport>("duplicates", { scanId, minSize, includeCaches, limit }),
   dupesClean: (scanId: number, minSize: number, keep: string, dryRun: boolean) =>
     invoke<CleanReport>("dupes_clean", { scanId, minSize, keep, dryRun }),
   findings: (scanId: number) => invoke<Finding[]>("findings", { scanId }),

@@ -1,4 +1,5 @@
 const en = {
+  includeCaches: "Include node_modules / .git / target",
   keepStrategy: "Keep",
   keepOldest: "Oldest copy",
   keepNewest: "Newest copy",
@@ -80,6 +81,7 @@ const en = {
 };
 
 const zhTW: typeof en = {
+  includeCaches: "包含 node_modules / .git / target",
   keepStrategy: "保留",
   keepOldest: "最舊的一份",
   keepNewest: "最新的一份",
@@ -161,6 +163,7 @@ const zhTW: typeof en = {
 };
 
 const zhCN: typeof en = {
+  includeCaches: "包含 node_modules / .git / target",
   keepStrategy: "保留",
   keepOldest: "最旧的一份",
   keepNewest: "最新的一份",

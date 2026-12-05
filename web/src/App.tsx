@@ -53,6 +53,7 @@ export default function App() {
   const [dupesBusy, setDupesBusy] = useState(false);
   const [dupesMinSize, setDupesMinSize] = useState(1024 * 1024);
   const [dupesKeep, setDupesKeep] = useState("oldest");
+  const [dupesIncludeCaches, setDupesIncludeCaches] = useState(false);
   const [permanent, setPermanent] = useState(false);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
@@ -444,6 +445,14 @@ export default function App() {
                       <option value="shortest">{t("keepShortest")}</option>
                     </select>
                   </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={dupesIncludeCaches}
+                      onChange={(event) => setDupesIncludeCaches(event.target.checked)}
+                    />
+                    {t("includeCaches")}
+                  </label>
                   <button
                     className="primary"
                     disabled={dupesBusy || scanId === null}
@@ -451,7 +460,7 @@ export default function App() {
                       if (scanId === null) return;
                       setDupesBusy(true);
                       api
-                        .duplicates(scanId, dupesMinSize)
+                        .duplicates(scanId, dupesMinSize, dupesIncludeCaches)
                         .then(setDupes)
                         .catch((error) => setMessage(String(error)))
                         .finally(() => setDupesBusy(false));

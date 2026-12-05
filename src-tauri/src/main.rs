@@ -244,10 +244,16 @@ fn duplicates(
     scan_id: i64,
     min_size: Option<u64>,
     limit: Option<usize>,
+    include_caches: Option<bool>,
 ) -> Result<mydisk_core::DuplicateReport, String> {
     let options = mydisk_core::DuplicateOptions {
         min_size: min_size.unwrap_or(mydisk_core::DEFAULT_MIN_SIZE),
         max_groups: limit.unwrap_or(200),
+        exclude: if include_caches.unwrap_or(false) {
+            Vec::new()
+        } else {
+            mydisk_core::dupes::default_excludes()
+        },
         ..mydisk_core::DuplicateOptions::default()
     };
 

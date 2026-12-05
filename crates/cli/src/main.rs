@@ -52,7 +52,7 @@ fn usage() {
 /// Flags that never take a value. Without this list `--apply --permanent` would
 /// parse `--permanent` as the value of `--apply` (and a destructive command
 /// would silently run in the wrong mode).
-const SWITCHES: &[&str] = &["apply", "permanent", "confirm-permanent"];
+const SWITCHES: &[&str] = &["apply", "permanent", "confirm-permanent", "no-default-excludes"];
 
 #[derive(Debug)]
 struct Args {
@@ -490,12 +490,28 @@ fn cmd_dupes(args: &[String]) -> Result<(), String> {
         .transpose()?
         .unwrap_or(mydisk_core::DEFAULT_MIN_SIZE);
 
+    let mut exclude = if parsed.switch("no-default-excludes") {
+        Vec::new()
+    } else {
+        mydisk_core::dupes::default_excludes()
+    };
+
+    if let Some(extra) = parsed.flag("exclude") {
+        exclude.extend(
+            extra
+                .split(',')
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty()),
+        );
+    }
+
     let report = mydisk_core::find_duplicates(
         &index,
         scan_id,
         &mydisk_core::DuplicateOptions {
             min_size,
             max_groups: parsed.limit(),
+            exclude: exclude.clone(),
             ..mydisk_core::DuplicateOptions::default()
         },
     )
@@ -509,7 +525,14 @@ fn cmd_dupes(args: &[String]) -> Result<(), String> {
 
     if report.groups.is_empty() {
         println!("  none at or above {min_size} bytes");
+        if !exclude.is_empty() {
+            println!("  skipping: {}", exclude.join(", "));
+        }
         return Ok(());
+    }
+
+    if !exclude.is_empty() {
+        println!("  skipping: {}", exclude.join(", "));
     }
 
     for (position, group) in report.groups.iter().enumerate() {

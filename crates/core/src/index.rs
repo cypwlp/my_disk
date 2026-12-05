@@ -317,18 +317,37 @@ impl Index {
         &self,
         scan_id: i64,
         min_size: u64,
+        exclude: &[String],
     ) -> Result<Vec<SizeBucket>, IndexError> {
-        let mut statement = self.conn.prepare(
+        // Paths are stored with the platform separator; normalise before matching
+        // so the same exclusion list works on Windows and Unix.
+        let exclusions: String = exclude
+            .iter()
+            .map(|name| {
+                // Escape LIKE metacharacters: "!" is the ESCAPE char, so "_" must
+                // become "!_" and not disappear (that would turn node_modules into
+                // nodemodules and silently match nothing).
+                let cleaned = name
+                    .replace("\\", "")
+                    .replace('!', "!!")
+                    .replace('%', "!%")
+                    .replace('_', "!_");
+                format!(" AND {PATH_NORMALIZED} NOT LIKE '%/{cleaned}/%' ESCAPE '!'")
+            })
+            .collect();
+
+        let sql = format!(
             "SELECT size, path, parent, name, kind, mtime
                FROM entry
-              WHERE scan_id = ?1 AND kind = 'file' AND size >= ?2
+              WHERE scan_id = ?1 AND kind = 'file' AND size >= ?2{exclusions}
                 AND size IN (
                     SELECT size FROM entry
-                     WHERE scan_id = ?1 AND kind = 'file' AND size >= ?2
+                     WHERE scan_id = ?1 AND kind = 'file' AND size >= ?2{exclusions}
                      GROUP BY size HAVING COUNT(*) > 1
                 )
-              ORDER BY size DESC, path ASC",
-        )?;
+              ORDER BY size DESC, path ASC"
+        );
+        let mut statement = self.conn.prepare(&sql)?;
 
         let rows = statement.query_map(params![scan_id, min_size as i64], |row| {
             let size: i64 = row.get(0)?;

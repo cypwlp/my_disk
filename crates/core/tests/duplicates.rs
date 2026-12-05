@@ -2,7 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mydisk_core::dupes::{find_duplicates, hash_full, plan_cleanup, DuplicateOptions, KeepStrategy, DEFAULT_MIN_SIZE};
+use mydisk_core::dupes::{
+    find_duplicates, hash_full, plan_cleanup, DuplicateOptions, KeepStrategy, DEFAULT_EXCLUDES,
+    DEFAULT_MIN_SIZE,
+};
 use mydisk_core::{scan, Cancel, Index, ScanOptions, ScanStatus};
 
 struct TempTree {
@@ -242,4 +245,48 @@ fn cleanup_plan_feeds_the_audited_apply_path() {
     expected.sort();
     assert_eq!(touched, expected, "the kept copy must never be handed to the deleter");
     assert!(keep.exists(), "plan_cleanup must not touch the filesystem");
+}
+
+#[test]
+fn excluded_directories_are_skipped_by_default() {
+    let tree = TempTree::new("exclude");
+    let content = payload(4096, b'e');
+    tree.bytes("app/index.js", &content);
+    tree.bytes("node_modules/pkg/index.js", &content);
+    tree.bytes("node_modules/other/index.js", &content);
+
+    let (index, scan_id) = index_tree(&tree);
+
+    let default = find_duplicates(&index, scan_id, &DuplicateOptions::default()).unwrap();
+    assert!(default.groups.is_empty(), "node_modules must be ignored by default");
+
+    let everywhere = find_duplicates(
+        &index,
+        scan_id,
+        &DuplicateOptions {
+            exclude: Vec::new(),
+            ..DuplicateOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(everywhere.groups.len(), 1);
+    assert_eq!(everywhere.groups[0].files.len(), 3);
+
+    let only_app = find_duplicates(
+        &index,
+        scan_id,
+        &DuplicateOptions {
+            exclude: vec!["node_modules".to_string(), "app".to_string()],
+            ..DuplicateOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(only_app.groups.is_empty(), "custom exclusions apply at any depth");
+}
+
+#[test]
+fn default_exclude_list_covers_the_usual_suspects() {
+    for name in ["node_modules", ".git", "target", "__pycache__"] {
+        assert!(DEFAULT_EXCLUDES.contains(&name), "{name} should be excluded");
+    }
 }

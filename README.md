@@ -24,6 +24,9 @@ mydisk-cli.exe summary --db index.db
 # 重複檔案：先比大小，再比 64 KiB 前綴，最後才算整檔 blake3
 mydisk-cli.exe dupes --db index.db --min-size 1048576
 
+# 依賴與快取目錄預設不看（node_modules/.git/target/dist/__pycache__…）
+# 要看全部：--no-default-excludes；額外排除：--exclude a,b
+
 # 每組留一份，其餘移到回收桶（預設 dry-run，看清單後加 --apply）
 mydisk-cli.exe dupes --db index.db --min-size 1048576 --keep oldest
 mydisk-cli.exe dupes --db index.db --min-size 1048576 --keep oldest --apply

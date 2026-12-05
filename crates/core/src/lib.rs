@@ -18,7 +18,7 @@ pub use clean::{
 pub use diff::{DiffReport, EntryChange};
 pub use dupes::{
     find_duplicates, plan_cleanup, DuplicateFile, DuplicateGroup, DuplicateOptions, DuplicatePlan,
-    DuplicateReport, DupesError, KeepStrategy, DEFAULT_MIN_SIZE,
+    DuplicateReport, DupesError, KeepStrategy, DEFAULT_EXCLUDES, DEFAULT_MIN_SIZE,
 };
 pub use guard::{ensure_within, forbidden_reason, has_parent_escape, normalize, GuardError};
 pub use index::{Index, IndexError, SizeBucket};
