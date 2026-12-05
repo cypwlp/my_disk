@@ -13,7 +13,7 @@ repository = "https://example.invalid/my_disk"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-jwalk = "0.8"
+jwalk = "0.9"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
