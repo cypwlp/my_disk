@@ -142,7 +142,8 @@ it("does not call clean_apply when the confirmation is dismissed", async () => {
 });
 it("finds duplicates and trashes every extra copy after confirmation", async () => {
   const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
-  invokeMock.mockImplementation((command: string, args?: Record<string, unknown>) => {
+  // The real invoke is generic; the mock only needs the command switch.
+  const respond = (command: string, args?: Record<string, unknown>) => {
     switch (command) {
       case "default_db":
         return Promise.resolve("/tmp/index.db");
@@ -186,7 +187,8 @@ it("finds duplicates and trashes every extra copy after confirmation", async () 
       default:
         return Promise.resolve(null);
     }
-  });
+  };
+  invokeMock.mockImplementation(respond as unknown as typeof invoke);
 
   render(<App />);
   await screen.findAllByText("big.bin");
