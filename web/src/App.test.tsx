@@ -140,3 +140,73 @@ it("does not call clean_apply when the confirmation is dismissed", async () => {
 
   expect(invokeMock).not.toHaveBeenCalledWith("clean_apply", expect.anything());
 });
+it("finds duplicates and trashes every extra copy after confirmation", async () => {
+  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  invokeMock.mockImplementation((command: string, args?: Record<string, unknown>) => {
+    switch (command) {
+      case "default_db":
+        return Promise.resolve("/tmp/index.db");
+      case "scans":
+        return Promise.resolve([scan]);
+      case "summary":
+        return Promise.resolve(scan);
+      case "children":
+        return Promise.resolve(entries);
+      case "top_files":
+        return Promise.resolve([entries[0]]);
+      case "largest_dirs":
+        return Promise.resolve([entries[1]]);
+      case "diagnostics":
+        return Promise.resolve(diagnostics);
+      case "findings":
+        return Promise.resolve([finding]);
+      case "duplicates":
+        return Promise.resolve({
+          groups: [
+            {
+              size: 4000,
+              hash: "abc123",
+              files: [{ path: "/data/a.bin", modified: 1 }, { path: "/data/b.bin", modified: 2 }],
+              wastedBytes: 4000,
+            },
+          ],
+          candidateFiles: 2,
+          hashedFull: 2,
+          hashHits: 0,
+          wastedBytes: 4000,
+          truncated: false,
+        });
+      case "dupes_clean":
+        return Promise.resolve({
+          dryRun: Boolean(args?.dryRun),
+          deletedFiles: 1,
+          deletedBytes: 4000,
+          skipped: [],
+        });
+      default:
+        return Promise.resolve(null);
+    }
+  });
+
+  render(<App />);
+  await screen.findAllByText("big.bin");
+
+  await userEvent.click(screen.getByRole("button", { name: "Duplicates" }));
+  await userEvent.click(screen.getByRole("button", { name: "Find duplicates" }));
+
+  expect(await screen.findByText("/data/a.bin")).toBeInTheDocument();
+  expect(screen.getByText(/frees/i)).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove duplicates" }));
+
+  await waitFor(() =>
+    expect(invokeMock).toHaveBeenCalledWith("dupes_clean", {
+      scanId: 1,
+      minSize: 1048576,
+      keep: "oldest",
+      dryRun: false,
+    }),
+  );
+  expect(confirmSpy).toHaveBeenCalled();
+  confirmSpy.mockRestore();
+});
