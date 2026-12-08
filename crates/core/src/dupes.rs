@@ -68,6 +68,8 @@ pub struct DuplicateReport {
     pub groups: Vec<DuplicateGroup>,
     pub candidate_files: usize,
     pub hashed_full: usize,
+    /// Full hashes served from the on-disk cache instead of re-reading the file.
+    pub hash_hits: usize,
     pub wasted_bytes: u64,
     /// True when more same-size candidates existed than `max_files`.
     pub truncated: bool,
@@ -148,12 +150,27 @@ pub fn find_duplicates(
 
             let mut by_hash: HashMap<String, Vec<&ScannedEntry>> = HashMap::new();
             for entry in candidates {
-                match hash_full(&entry.path) {
+                let cached = index
+                    .cached_hash(&entry.path, entry.size, entry.mtime)
+                    .ok()
+                    .flatten();
+
+                let hash = match cached {
                     Some(hash) => {
-                        report.hashed_full += 1;
-                        by_hash.entry(hash).or_default().push(entry);
+                        report.hash_hits += 1;
+                        Some(hash)
                     }
-                    None => continue,
+                    None => hash_full(&entry.path).map(|hash| {
+                        report.hashed_full += 1;
+                        if let Err(error) = index.record_hash(&entry.path, entry.size, entry.mtime, &hash) {
+                            eprintln!("hash cache write failed for {}: {error}", entry.path.display());
+                        }
+                        hash
+                    }),
+                };
+
+                if let Some(hash) = hash {
+                    by_hash.entry(hash).or_default().push(entry);
                 }
             }
 

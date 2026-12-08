@@ -106,6 +106,7 @@ export interface DuplicateReport {
   groups: DuplicateGroup[];
   candidateFiles: number;
   hashedFull: number;
+  hashHits?: number;
   wastedBytes: number;
   truncated: boolean;
 }

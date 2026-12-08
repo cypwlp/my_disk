@@ -549,6 +549,13 @@ fn cmd_dupes(args: &[String]) -> Result<(), String> {
         }
     }
 
+    if report.hash_hits > 0 {
+        println!(
+            "  hash cache: {} hit(s), {} file(s) hashed",
+            report.hash_hits, report.hashed_full
+        );
+    }
+
     if report.truncated {
         println!("  (truncated - lower --min-size or raise --limit for more)");
     }

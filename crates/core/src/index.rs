@@ -75,6 +75,16 @@ impl Index {
                 mtime   INTEGER
             );
 
+            -- Full-file hashes keyed by content identity (path + size + mtime),
+            -- so a repeat duplicate scan only hashes what actually changed.
+            CREATE TABLE IF NOT EXISTS hash_cache (
+                path      TEXT    PRIMARY KEY,
+                size      INTEGER NOT NULL,
+                mtime     INTEGER,
+                hash      TEXT    NOT NULL,
+                hashed_at INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS audit (
                 id      INTEGER PRIMARY KEY,
                 ts      INTEGER NOT NULL,
@@ -313,6 +323,44 @@ impl Index {
 
     /// Files whose size appears more than once, grouped by size. Sizes are
     /// ordered by duplicated bytes so the biggest wins show up first.
+    /// Reuses a previous full-file hash when size and mtime are unchanged.
+    pub fn cached_hash(
+        &self,
+        path: &Path,
+        size: u64,
+        mtime: Option<i64>,
+    ) -> Result<Option<String>, IndexError> {
+        let key = path.to_string_lossy().into_owned();
+        let found = self
+            .conn
+            .query_row(
+                "SELECT hash FROM hash_cache WHERE path = ?1 AND size = ?2 AND mtime IS ?3",
+                params![key, size as i64, mtime],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(found)
+    }
+
+    pub fn record_hash(
+        &self,
+        path: &Path,
+        size: u64,
+        mtime: Option<i64>,
+        hash: &str,
+    ) -> Result<(), IndexError> {
+        let key = path.to_string_lossy().into_owned();
+        self.conn.execute(
+            "INSERT INTO hash_cache (path, size, mtime, hash, hashed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(path) DO UPDATE SET
+                 size = excluded.size, mtime = excluded.mtime,
+                 hash = excluded.hash, hashed_at = excluded.hashed_at",
+            params![key, size as i64, mtime, hash, now_secs()],
+        )?;
+        Ok(())
+    }
+
     pub fn duplicate_candidates(
         &self,
         scan_id: i64,

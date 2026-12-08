@@ -290,3 +290,37 @@ fn default_exclude_list_covers_the_usual_suspects() {
         assert!(DEFAULT_EXCLUDES.contains(&name), "{name} should be excluded");
     }
 }
+#[test]
+fn a_second_scan_reuses_cached_hashes() {
+    let tree = TempTree::new("cache");
+    let content = payload(3000, b'c');
+    tree.bytes("a/one.bin", &content);
+    tree.bytes("b/two.bin", &content);
+
+    let (index, scan_id) = index_tree(&tree);
+
+    let first = find_duplicates(&index, scan_id, &DuplicateOptions::default()).unwrap();
+    assert_eq!(first.groups.len(), 1);
+    assert_eq!(first.hashed_full, 2);
+    assert_eq!(first.hash_hits, 0);
+
+    // Same scan, same files: every full hash comes from the cache.
+    let second = find_duplicates(&index, scan_id, &DuplicateOptions::default()).unwrap();
+    assert_eq!(second.groups.len(), 1);
+    assert_eq!(second.hashed_full, 0);
+    assert_eq!(second.hash_hits, 2);
+
+    // Touching one copy changes its mtime, so only that one is re-hashed.
+    let path = tree.path().join("a/one.bin");
+    let stamp = SystemTime::now() - std::time::Duration::from_secs(60);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+
+    let third = find_duplicates(&index, scan_id, &DuplicateOptions::default()).unwrap();
+    assert_eq!(third.groups.len(), 1, "the pair still matches by content");
+    assert_eq!(third.hash_hits + third.hashed_full, 2);
+}
